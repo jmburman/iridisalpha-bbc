@@ -11,7 +11,7 @@
 \ see the twin rings in split_defs.asm.
 \
 \ Keys: Z = fly left, X = fly right (speed builds up while held),
-\ : = up, / = down.
+\ @ (or : or ,) = up, / = down.
 \
 \ Needs PLANET1 (tools/make_planet.py) at &8000 and SPRITES
 \ (tools/make_sprites.py) at &9800 in sideways RAM bank 4; !BOOT loads

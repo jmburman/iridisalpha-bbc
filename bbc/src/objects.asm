@@ -31,7 +31,9 @@ SKY_LINES = 48          \ lines in each sky
 LOW_MIRROR = 175        \ upper line L shows as lower line LOW_MIRROR - L
 MAX_X    = 160 - 14     \ widest sprite is 7 bytes when shifted
 
-KEY_UP   = &B7          \ : (INKEY -73)
+KEY_UP   = &B8          \ @ (INKEY -72)
+KEY_UP2  = &B7          \ : (INKEY -73)
+KEY_UP3  = &99          \ , (INKEY -103)
 KEY_DOWN = &97          \ / (INKEY -105)
 
 \ ---------------------------------------------------------------
@@ -39,9 +41,11 @@ KEY_DOWN = &97          \ / (INKEY -105)
 
 .update_objects
 {
-    \ Gilby: up and down with : and /, faces the way the world moves
-    LDA #&81 : LDX #KEY_UP : LDY #&FF : JSR OSBYTE
-    CPX #&FF : BNE not_up
+    \ Gilby: up with @ (or : or ,), down with /; faces the way the world moves
+    LDX #KEY_UP : JSR key_down : BEQ up
+    LDX #KEY_UP2 : JSR key_down : BEQ up
+    LDX #KEY_UP3 : JSR key_down : BNE not_up
+.up
     LDA obj_y : CMP #2 : BCC not_up
     DEC obj_y : DEC obj_y
 .not_up
@@ -73,7 +77,7 @@ KEY_DOWN = &97          \ / (INKEY -105)
     \ a result of 200 or more went below 0
     CMP #MAX_X + 1 : BCC x_ok
     CMP #200 : BCS below
-    SBC #MAX_X + 1              \ C = 1
+    SEC : SBC #MAX_X + 1        \ (CMP #200 left C = 0)
     JMP x_ok
 .below
     CLC : ADC #MAX_X + 1
@@ -99,6 +103,12 @@ KEY_DOWN = &97          \ / (INKEY -105)
     INX
     CPX #5
     BNE mirrors
+    RTS
+
+\ Z set if the key with INKEY code X is pressed
+.key_down
+    LDA #&81 : LDY #&FF : JSR OSBYTE
+    CPX #&FF
     RTS
 
 \ object X+1 (or X+3 for saucers) = object X mirrored into the lower sky
