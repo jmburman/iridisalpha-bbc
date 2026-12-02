@@ -14,8 +14,8 @@
 \ @ (or : or ,) = up, / = down.
 \
 \ Needs PLANET1 (tools/make_planet.py) at &8000 and SPRITES
-\ (tools/make_sprites.py) at &9800 in sideways RAM bank 4; !BOOT loads
-\ both with *SRLOAD.
+\ (tools/make_sprites.py) at &9800 in sideways RAM bank 4, and SPRITE2
+\ at &8000 in bank 5; !BOOT loads them with *SRLOAD.
 
 OSWRCH  = &FFEE
 OSBYTE  = &FFF4
@@ -63,6 +63,8 @@ moved   = &98           \ signed: byte columns the world moved this frame
 slot    = &99
 ebase   = &9A
 facing  = &9B           \ 0 = Gilby faces right, 1 = left (last key pressed)
+turn_pos = &9C          \ Gilby's turning frame, 0 (right) to 4 (left)
+turn_tick = &9D
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
@@ -85,7 +87,7 @@ GUARD &3000
     LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
     CLI
 
-    LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1 : STA facing
+    LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1 : STA facing : STA turn_pos
     LDA #HI(line_lo) : STA sp_lines+1
     LDA #HI(line_hi) : STA sp_lineh+1
 

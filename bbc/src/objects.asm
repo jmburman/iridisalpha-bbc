@@ -15,6 +15,7 @@ SPR_HI    = SPR_TABLE + 32
 SPR_H     = SPR_TABLE + 64
 SPR_W     = SPR_TABLE + 96
 SPR_FIRST = SPR_TABLE + 128
+SPR_BANK  = SPR_TABLE + 160
 
 \ Image numbers, in the order make_sprites.py lists them
 IMG_GILBY_RIGHT     = 0
@@ -23,9 +24,15 @@ IMG_GILBY_RIGHT_LOW = 2
 IMG_GILBY_LEFT_LOW  = 3
 IMG_SAUCER          = 4
 IMG_SAUCER_LOW      = 5
+IMG_GILBY_TURN1     = 6     \ $D2
+IMG_GILBY_FRONT     = 7     \ $CF, facing the player
+IMG_GILBY_TURN2     = 8     \ $D0
+IMG_GILBY_TURN1_LOW = 9
+IMG_GILBY_FRONT_LOW = 10
+IMG_GILBY_TURN2_LOW = 11
 
 NUM_OBJ  = 8            \ 0 = Gilby, 1 = lower Gilby, 2-4 saucers, 5-7 lower saucers
-GILBY_H  = 13           \ drawn lines of the Gilby images
+GILBY_H  = 14           \ lines the Gilby frames span, all lined up
 SAUCER_H = 6
 SKY_LINES = 48          \ lines in each sky
 LOW_MIRROR = 175        \ upper line L shows as lower line LOW_MIRROR - L
@@ -54,15 +61,21 @@ KEY_DOWN = &97          \ / (INKEY -105)
     LDA obj_y : CMP #SKY_LINES - GILBY_H - 1 : BCS not_down
     INC obj_y : INC obj_y
 .not_down
-    LDA facing
-    BNE face_left
-    LDA #IMG_GILBY_RIGHT : STA obj_img
-    LDA #IMG_GILBY_LEFT_LOW : STA obj_img+1
-    BNE keep_facing
-.face_left
-    LDA #IMG_GILBY_LEFT : STA obj_img
-    LDA #IMG_GILBY_RIGHT_LOW : STA obj_img+1
-.keep_facing
+    \ Turning round goes through the C64's five frames, one step every
+    \ other frame: turn_pos 0 = facing right ... 4 = facing left
+    INC turn_tick
+    LDA turn_tick : AND #1 : BNE turn_done
+    LDA facing : BEQ to_right
+    LDA turn_pos : CMP #4 : BEQ turn_done
+    INC turn_pos
+    BNE turn_done
+.to_right
+    LDA turn_pos : BEQ turn_done
+    DEC turn_pos
+.turn_done
+    LDY turn_pos
+    LDA turn_upper,Y : STA obj_img
+    LDA turn_lower,Y : STA obj_img+1
     \ Gilby x leads the way a little at speed: 67 + speed
     CLC : LDA #67 : ADC speed : STA obj_x
 
@@ -104,6 +117,11 @@ KEY_DOWN = &97          \ / (INKEY -105)
     CPX #5
     BNE mirrors
     RTS
+
+\ The lower Gilby is upside down and faces the other way, so it runs
+\ through the frames in mirror order
+.turn_upper EQUB IMG_GILBY_RIGHT, IMG_GILBY_TURN1, IMG_GILBY_FRONT, IMG_GILBY_TURN2, IMG_GILBY_LEFT
+.turn_lower EQUB IMG_GILBY_LEFT_LOW, IMG_GILBY_TURN2_LOW, IMG_GILBY_FRONT_LOW, IMG_GILBY_TURN1_LOW, IMG_GILBY_RIGHT_LOW
 
 \ Z set if the key with INKEY code X is pressed
 .key_down
@@ -196,8 +214,8 @@ KEY_DOWN = &97          \ / (INKEY -105)
     ASL A : ROL sp_x+1
     ASL A : ROL sp_x+1
     STA sp_x
-    \ line table pointers at y (the first drawn line)
-    LDA obj_y,X
+    \ line table pointers at y + the image's first drawn line
+    LDA obj_y,X : CLC : ADC SPR_FIRST,Y
     STA sp_lines : STA sp_lineh
     \ remember it for erasing this buffer next time
     TXA : CLC : ADC ebase : TAX
@@ -206,7 +224,19 @@ KEY_DOWN = &97          \ / (INKEY -105)
     LDA sp_x+1 : STA er_xh,X
     LDA SPR_H,Y : STA er_h,X
     LDA SPR_W,Y : STA er_w,X
+    LDA SPR_BANK,Y
+    CMP #DATA_BANK
+    BNE other_bank
     CLC
+    JMP (sp_vec)
+.other_bank
+    \ page in the routine's bank, then the planet data's again
+    STA ROMSEL_COPY : STA ROMSEL
+    CLC
+    JSR call
+    LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
+    RTS
+.call
     JMP (sp_vec)
 }
 
