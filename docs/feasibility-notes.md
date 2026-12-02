@@ -76,3 +76,19 @@ slack memory; after 280 steps it jumps back and redraws the band once (~2,560 by
 Result in jsbeeb (Master 128, MOS 3.20): stable picture, bands move in opposite directions, static areas
 untouched, clean across band resets (checked at frames 200, 220, 330, 345, 1200).
 See `docs/images/scroll-test-jsbeeb.png`.
+
+### Fix for the flashing panel (scroll2)
+
+BeebEm showed the panel flashing off. jsbeeb reproduced it on about 1 frame in 80: the BOTTOM section
+lost its settings. Cause: the timer chain restarted from the vsync interrupt every frame, and when the MOS
+was busy the vsync IRQ was late, so the 1-row MID section's R4 write missed its window.
+
+Changes in `scroll.asm`:
+
+- Timer 1 is started once, by polling vsync with interrupts off, then runs free in continuous mode with
+  intervals that add up to exactly one 19,968us frame. It stays locked to the CRTC (checked over 3,000
+  frames in jsbeeb: every interrupt lands on scanline 3 of row 0 of its section).
+- Interlace is turned off (R8=0) so every frame is exactly 312 lines.
+- MID is now 2 rows (TOP 6 rows), so every section gives its interrupt at least 1,024us to land in.
+- Rule learned: each section's R4/R6/R7 must be written during that section, before the last scanline
+  of its last row; the next section's start address must be written before that section begins.

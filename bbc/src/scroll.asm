@@ -7,16 +7,16 @@
 \ directions by hardware, like the C64 game does with $D016 splits.
 \
 \   section  rows (char)  what                 scrolls
-\   TOP      0-6   (7)    sky                  no
-\   UPPER    7-10  (4)    upper planet         left
-\   MID      11    (1)    gap                  no
+\   TOP      0-5   (6)    sky                  no
+\   UPPER    6-9   (4)    upper planet         left
+\   MID      10-11 (2)    gap                  no
 \   LOWER    12-15 (4)    lower planet         right
 \   BOTTOM   16-38 (23)   panel rows 16-24,    no
 \                         then blank + vsync
 \
 \ Total 39 rows x 8 lines = 312 lines, the normal 50Hz frame.
-\ User VIA timer 1 interrupts, started at each vsync, rewrite the CRTC
-\ registers part-way through each section.
+\ User VIA timer 1, started once at a vsync and then free-running,
+\ interrupts once near the start of each section.
 
 {
 OSWRCH  = &FFEE
@@ -39,22 +39,39 @@ ROW_BYTES = 640
 ROW_US    = 512         \ 8 scanlines x 64us
 
 \ Screen memory layout (MODE 2, 20K, &3000-&7FFF)
-TOP_ADDR    = &3000                     \ 7 rows
-MID_ADDR    = TOP_ADDR + 7 * ROW_BYTES  \ 1 row  (&4180)
-BOTTOM_ADDR = MID_ADDR + ROW_BYTES      \ 9 rows (&4400)
+TOP_ADDR    = &3000                     \ 6 rows
+MID_ADDR    = TOP_ADDR + 6 * ROW_BYTES  \ 2 rows (&3F00)
+BOTTOM_ADDR = MID_ADDR + 2 * ROW_BYTES  \ 9 rows (&4400)
 BAND_BYTES  = 4 * ROW_BYTES             \ 2560
 SLACK_STEPS = 280                       \ scroll steps before a band resets
 SLACK       = SLACK_STEPS * 8           \ 2240 bytes
 UPPER_BASE  = BOTTOM_ADDR + 9 * ROW_BYTES   \ &5A80
 LOWER_BASE  = UPPER_BASE + BAND_BYTES + SLACK \ &6D40, ends at &8000
 
-\ Timer 1 interrupt times after vsync, in us. Vsync is at global row 31,
-\ so the TOP section starts 8 rows (4096us) later.
-T_TOP    = 8 * ROW_US + ROW_US          \ TOP row 1
-T_UPPER  = (8 + 8) * ROW_US             \ UPPER row 1
-T_MID    = (8 + 11) * ROW_US + 128      \ MID row 0, a quarter in
-T_LOWER  = (8 + 13) * ROW_US            \ LOWER row 1
-T_BOTTOM = (8 + 17) * ROW_US            \ BOTTOM row 1
+\ Timer 1 interrupt times after vsync, in us. Interrupt k fires early in
+\ section k and writes that section's own R4 (vertical total), R6 and R7,
+\ which the CRTC checks on the last scanline of each row, plus the start
+\ address of section k+1, which the CRTC latches when that section begins.
+\ So each interrupt has from the start of its section until the last
+\ scanline of the section's last row: at least 2 rows (1024us).
+\ The vsync poll exits about 2 scanlines into vsync and MOS IRQ entry takes
+\ about 2 more, so aiming 1 scanline in lands about 5 scanlines in.
+\ Vsync is at global row 31; global row g starts (g + 8) MOD 39 rows on.
+LEAD = 64
+T_TOP    = (8 + 0) * ROW_US + LEAD       \ TOP, rows 0-5
+T_UPPER  = (8 + 6) * ROW_US + LEAD       \ UPPER, rows 6-9
+T_MID    = (8 + 10) * ROW_US + LEAD      \ MID, rows 10-11
+T_LOWER  = (8 + 12) * ROW_US + LEAD      \ LOWER, rows 12-15
+T_BOTTOM = (8 + 16) * ROW_US + LEAD      \ BOTTOM, rows 16-38
+FRAME_US = 312 * 64                      \ 19968us: 312 lines of 64us
+
+\ Intervals between the interrupts. They add up to exactly one frame.
+\ In continuous mode a latch value of N gives a period of N+2 us.
+D_TOP_UPPER    = T_UPPER - T_TOP
+D_UPPER_MID    = T_MID - T_UPPER
+D_MID_LOWER    = T_LOWER - T_MID
+D_LOWER_BOTTOM = T_BOTTOM - T_LOWER
+D_BOTTOM_TOP   = FRAME_US - (T_BOTTOM - T_TOP)
 
 \ zero page
 ptr      = &70
@@ -105,10 +122,27 @@ GUARD &3000
     LDA #&40 : STA UVIA_ACR     \ T1 continuous, no PB7
     LDA #&7F : STA UVIA_IER     \ all user VIA interrupts off...
     LDA #&C0 : STA UVIA_IER     \ ...then T1 on
-    LDA #5 : STA step           \ no chain running yet
     \ Move vsync to global row 31 so the layout above adds up
     LDA #7 : STA CRTC_REG
     LDA #31 : STA CRTC_DATA
+    \ Interlace off (the MOS default R8=1 adds half a line every other
+    \ field), so every frame is exactly 312 lines and the timer stays locked
+    LDA #8 : STA CRTC_REG
+    LDA #0 : STA CRTC_DATA
+    \ Start the timer chain exactly at a vsync. Interrupts stay off while
+    \ we poll, so there's no IRQ latency in the start time. From then on
+    \ timer 1 runs free in continuous mode with intervals adding up to
+    \ exactly one frame, so it stays locked to the CRTC.
+    LDA #2 : STA SYSVIA_IFR     \ clear any old vsync flag
+.wait_vsync
+    LDA SYSVIA_IFR
+    AND #2
+    BEQ wait_vsync
+    LDA #LO(T_TOP) : STA UVIA_T1LL
+    LDA #HI(T_TOP) : STA UVIA_T1CH      \ loads counter, starts T1
+    LDA #LO(D_TOP_UPPER - 2) : STA UVIA_T1LL
+    LDA #HI(D_TOP_UPPER - 2) : STA UVIA_T1LH
+    LDA #0 : STA step
     CLI
 
 .main_loop
@@ -124,15 +158,7 @@ GUARD &3000
     LDA UVIA_IFR
     AND #&40
     BNE timer
-    LDA SYSVIA_IFR
-    AND #2                      \ CA1 = vsync
-    BEQ pass_on
-    \ Start the chain. Leave the flag set so the MOS sees vsync too.
-    LDA #LO(T_TOP)   : STA UVIA_T1LL
-    LDA #HI(T_TOP)   : STA UVIA_T1CH    \ loads counter, starts T1
-    LDA #LO(T_UPPER - T_TOP - 2) : STA UVIA_T1LL
-    LDA #HI(T_UPPER - T_TOP - 2) : STA UVIA_T1LH
-    LDA #0 : STA step
+    \ not ours
 .pass_on
     JMP (old_irq1v)
 
@@ -140,40 +166,46 @@ GUARD &3000
     LDA UVIA_T1CL               \ clears the T1 flag
     STX save_x
     LDX step
-    CPX #5
-    BCS timer_done
-    \ Section's own total, display end and vsync rows
+    \ This section's total rows, display end and vsync rows, then the
+    \ start address of the next section
     LDA #4 : STA CRTC_REG
     LDA r4_table,X : STA CRTC_DATA
     LDA #6 : STA CRTC_REG
     LDA r6_table,X : STA CRTC_DATA
     LDA #7 : STA CRTC_REG
     LDA r7_table,X : STA CRTC_DATA
-    \ Start address of the next section (latched when it begins)
     LDA #12 : STA CRTC_REG
-    LDA next_hi,X : STA CRTC_DATA
+    LDA start_hi,X : STA CRTC_DATA
     LDA #13 : STA CRTC_REG
-    LDA next_lo,X : STA CRTC_DATA
+    LDA start_lo,X : STA CRTC_DATA
     \ Latch for the interval after next
     LDA latch_lo,X : STA UVIA_T1LL
     LDA latch_hi,X : STA UVIA_T1LH
     INX
+    CPX #5
+    BCC no_wrap
+    LDX #0
+.no_wrap
     STX step
-.timer_done
     LDX save_x
     LDA IRQ_A
     RTI
 
-\ Per section: TOP, UPPER, MID, LOWER, BOTTOM
-.r4_table EQUB 6, 3, 0, 3, 22
+\ Per section: TOP, UPPER, MID, LOWER, BOTTOM. Interrupt k is in section k.
+.r4_table EQUB 5, 3, 1, 3, 22
 .r6_table EQUB 127, 127, 127, 127, 9
 .r7_table EQUB 127, 127, 127, 127, 15
-\ Start address (/8) of the following section. UPPER and LOWER are
-\ rewritten by the main loop as the bands scroll.
-.next_hi  EQUB 0, HI(MID_ADDR DIV 8), 0, HI(BOTTOM_ADDR DIV 8), HI(TOP_ADDR DIV 8)
-.next_lo  EQUB 0, LO(MID_ADDR DIV 8), 0, LO(BOTTOM_ADDR DIV 8), LO(TOP_ADDR DIV 8)
-.latch_lo EQUB LO(T_MID - T_UPPER - 2), LO(T_LOWER - T_MID - 2), LO(T_BOTTOM - T_LOWER - 2), &FF, &FF
-.latch_hi EQUB HI(T_MID - T_UPPER - 2), HI(T_LOWER - T_MID - 2), HI(T_BOTTOM - T_LOWER - 2), &FF, &FF
+\ Start address (/8) of the section after section k. UPPER (entry 0)
+\ and LOWER (entry 2) are rewritten by the main loop as the bands scroll.
+.start_hi EQUB 0, HI(MID_ADDR DIV 8), 0, HI(BOTTOM_ADDR DIV 8), HI(TOP_ADDR DIV 8)
+.start_lo EQUB 0, LO(MID_ADDR DIV 8), 0, LO(BOTTOM_ADDR DIV 8), LO(TOP_ADDR DIV 8)
+\ Interval latched by each section's interrupt: the one after next
+.latch_lo
+    EQUB LO(D_UPPER_MID - 2), LO(D_MID_LOWER - 2), LO(D_LOWER_BOTTOM - 2)
+    EQUB LO(D_BOTTOM_TOP - 2), LO(D_TOP_UPPER - 2)
+.latch_hi
+    EQUB HI(D_UPPER_MID - 2), HI(D_MID_LOWER - 2), HI(D_LOWER_BOTTOM - 2)
+    EQUB HI(D_BOTTOM_TOP - 2), HI(D_TOP_UPPER - 2)
 
 .old_irq1v EQUW 0
 
@@ -187,8 +219,8 @@ GUARD &3000
     LDA up_ofs   : ADC #LO(UPPER_BASE DIV 8) : TAY
     LDA up_ofs+1 : ADC #HI(UPPER_BASE DIV 8)
     SEI
-    STA next_hi+0
-    STY next_lo+0
+    STA start_hi+0
+    STY start_lo+0
     CLI
     RTS
 }
@@ -199,17 +231,17 @@ GUARD &3000
     LDA lo_ofs   : ADC #LO(LOWER_BASE DIV 8) : TAY
     LDA lo_ofs+1 : ADC #HI(LOWER_BASE DIV 8)
     SEI
-    STA next_hi+2
-    STY next_lo+2
+    STA start_hi+2
+    STY start_lo+2
     CLI
     RTS
 }
 
-\ ptr = band start address from the CRTC value in next_hi/lo,X
+\ ptr = band start address from the CRTC value in start_hi/lo,X
 .start_to_ptr
 {
-    LDA next_lo,X : STA ptr
-    LDA next_hi,X : STA ptr+1
+    LDA start_lo,X : STA ptr
+    LDA start_hi,X : STA ptr+1
     ASL ptr : ROL ptr+1
     ASL ptr : ROL ptr+1
     ASL ptr : ROL ptr+1
@@ -349,7 +381,7 @@ GUARD &3000
     \ TOP: a dot every 53 bytes
     LDA #LO(TOP_ADDR) : STA ptr
     LDA #HI(TOP_ADDR) : STA ptr+1
-    LDX #84                     \ 84 x 53 = 4452 < 4480
+    LDX #72                     \ 72 x 53 = 3816 < 3840
 .stars
     LDY #0
     TXA : AND #7 : TAY
