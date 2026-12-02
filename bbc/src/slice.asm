@@ -744,7 +744,8 @@ ENDMACRO
 .pbyte
     STA (ptr),Y
     DEY
-    BPL pbyte
+    BNE pbyte                   \ line 0 left black: the MODE 1 switch
+                                \ can land a line late
     CLC
     LDA ptr : ADC #8 : STA ptr
     BCC nc2
@@ -757,8 +758,8 @@ ENDMACRO
     RTS
 }
 
-.panel_colours
-    PIX 5, 5 : PIX 4, 4
+.panel_colours                  \ MODE 1 (split.asm): white, red
+    EQUB &FF, &0F
 
 \ Cursor off; planet 1 palette: C64 brown -> red, light blue -> blue,
 \ light green char colour (green in multicolour mode) -> green.

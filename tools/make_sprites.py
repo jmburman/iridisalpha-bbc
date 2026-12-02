@@ -48,8 +48,8 @@ bytes back. On entry to either:
 C64 multicolour sprite bit pairs map to MODE 2 logical colours:
   00 transparent, 01 -> 4 ($D025), 11 -> 5 ($D026), 10 -> the sprite's own.
 
-Text: TEXT_FONT holds C64 characters 0-47 (@, letters, punctuation) (charset.asm, hi-res) squeezed
-to MODE 2's 4 pixels by ORing pixel pairs, in white, 16 bytes each in
+Text: TEXT_FONT holds C64 characters 0-47 (@, letters, punctuation;
+charset.asm, hi-res) as MODE 1 characters in white, 16 bytes each in
 screen order (left byte column's 8 lines, then the right's).
 """
 import os, sys
@@ -256,20 +256,16 @@ def routine(label, lines, save, compact=False):
     rest.append('    RTS')
     return code + rest
 
-def font_char(mem, ch, colour=15):
+def font_char(mem, ch):
     """C64 hi-res character ch (charset.asm, from $2000) as a 16-byte
-    MODE 2 character: 4 pixels wide, a pixel lit if either of its two C64
-    pixels is."""
+    MODE 1 character in white (colour 3): the bottom rows are shown in
+    MODE 1 (split.asm), which has the C64's 8 pixels per character."""
     rows = [mem[ch * 8 + line] for line in range(8)]
     out = []
     for col in (0, 1):
         for bits in rows:
-            b = 0
-            for side in (0, 1):
-                pair = (bits >> (6 - 4 * col - 2 * side)) & 3
-                if pair:
-                    b |= mode2_bits(colour, side == 1)
-            out.append(b)
+            nib = (bits >> (4 - 4 * col)) & 15
+            out.append(nib << 4 | nib)
     return out
 
 def main():

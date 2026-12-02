@@ -84,9 +84,26 @@ gilbyCurrentState   = g_state
 .active
     LDA speed_limits,X : STA gilbySpeedLimit
     LDA speed_limits+2,X : STA gilbySpeedLimit+1
+    \ and where the bottom rows switch to MODE 1 (split.asm): from the
+    \ text row while the lower planet is dormant, from the panel once
+    \ its ships can fly below it
+    SEI
+    LDA m1_lo,X : STA split_m1
+    LDA m1_hi,X : STA split_m1+1
+    LDA m2_lo,X : STA split_m2
+    LDA m2_hi,X : STA split_m2+1
+    CLI
     RTS
 .speed_limits
     EQUB &18, &0C, &E6, &F4
+    \ active: MODE 1 from row 22; dormant: from row 18. Delays count from
+    \ the bottom section's start (row 16); the interrupts land about three
+    \ lines late and the palette takes two more, so start six lines early.
+    \ Back to MODE 2 at row 25 or so, after the display ends.
+.m1_lo EQUB LO(6 * ROW_US - 448), LO(2 * ROW_US - 384)
+.m1_hi EQUB HI(6 * ROW_US - 448), HI(2 * ROW_US - 384)
+.m2_lo EQUB LO(4 * ROW_US), LO(8 * ROW_US)
+.m2_hi EQUB HI(4 * ROW_US), HI(8 * ROW_US)
 }
 .gilbySpeedLimit EQUB &18, &E6
 
@@ -214,6 +231,31 @@ gilbyCurrentState   = g_state
     FOR r, 0, 3 : EQUB LO(LOWER_BASE + r * ROW_BYTES) : NEXT
 .row_hi
     FOR r, 0, 3 : EQUB HI(LOWER_BASE + r * ROW_BYTES) : NEXT
+}
+
+\ Plot the stars (all fixed for now) into the hidden buffer. Sprites put
+\ back what they cover, so this only runs when a buffer is built.
+.plot_stars
+{
+    LDA #LO(TOP_ADDR) : STA ptr
+    LDA #HI(TOP_ADDR) : STA ptr+1
+    LDX #0
+    LDY #0
+.lp
+    TXA : AND #3 : TAY
+    LDA star_bytes,Y
+    LDY #0 : STA (ptr),Y
+    CLC
+    LDA ptr : ADC #53 : STA ptr
+    BCC nc
+    INC ptr+1
+.nc
+    INX
+    CPX #72
+    BNE lp
+    RTS
+.star_bytes
+    EQUB &AA, &55, &22, &14
 }
 
 \ C64 surfaceDataInactiveLowerPlanet, secondLevelSurfaceDataInactivePlanet

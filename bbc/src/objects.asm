@@ -317,14 +317,6 @@ ENDMACRO
     JMP call_sprite
 }
 
-\ Plot the stars (all fixed for now) into the hidden buffer. Sprites put
-\ back what they cover, so this only runs when a buffer is built.
-.plot_stars
-    FOR j, 0, 71
-        LDA #((j MOD 4 = 0) AND &AA) OR ((j MOD 4 = 1) AND &55) OR ((j MOD 4 = 2) AND &22) OR ((j MOD 4 = 3) AND &14)
-        STA TOP_ADDR + 53 * j
-    NEXT
-    RTS
 
 \ ---------------------------------------------------------------
 \ Object state, by slot (see NUM_OBJ)

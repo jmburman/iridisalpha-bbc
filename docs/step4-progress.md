@@ -86,3 +86,16 @@ Plus two frames of about 57ms at the moment the lower planet wakes, one per buff
 The 1.5% is new: level 3's lickers are the biggest ships so far (about 55 bytes each), and with both halves full the draw and erase phases reach 9.6ms and 6.1ms. Those frames show one vsync late, so the game slows a little while they last. It needs fixing before more levels go in.
 
 Testing hooks: `tools/profile.mjs` takes `POKE="frame:label=value;..."` and `PEEK="label,..."` so a test can jump ahead (for example, set `currentLevelInTopPlanets` to 2 to reach the wake-up quickly), and it now prints the slowest frames and the 99th percentile.
+
+## Step 4d: sharp text with a MODE 1 bottom
+
+Jools found the squeezed MODE 2 text hard to read and chose MODE 1 for the bottom rows. Build: `iridis-step4d.ssd`.
+
+- The User VIA's second timer (T2) is started as the bottom section begins. When it fires, the interrupt writes a four-colour palette (black, red, yellow, white) and switches the video ULA to MODE 1. A second T2 interrupt after the display ends puts MODE 2 and its palette back. CRTC settings are the same for both modes, so only the ULA changes.
+- While the lower planet is dormant, MODE 1 starts at the text row (row 18). Once it wakes, its ships fly in rows 16-21, so MODE 1 starts at the panel (row 22).
+- The palette is written before the mode switch. On a blank line MODE 2 only shows palette entry 0 (black in both modes), but MODE 1 would show stale entries as coloured dots.
+- The text uses the C64's own 8-pixel characters, and the placeholder panel bars are MODE 1 bytes. The panel will use the same section when it's ported.
+- The interrupts land a few lines after the timer is due, so the switch is timed to start about six lines early. Line 0 of each placeholder bar is left black in case it still lands late.
+- Main RAM was full, so the star plotter moved to bank 4 as a loop (it only runs when a buffer is built).
+
+Frame time is unchanged within noise: worst 10.4ms while dormant, and 99th percentile 20.6ms after the wake (it was 20.4ms).
