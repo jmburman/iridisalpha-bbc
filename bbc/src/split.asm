@@ -9,6 +9,11 @@
     LDA IRQ1V+1 : STA split_old_irq1v+1
     LDA #LO(split_irq) : STA IRQ1V
     LDA #HI(split_irq) : STA IRQ1V+1
+    \ The game reads the keyboard itself and keeps its own time, so the
+    \ MOS only needs vsync (CA1, for OSBYTE 19): the System VIA's 100Hz
+    \ timer and keyboard interrupts are turned off.
+    LDA #&7F : STA SYSVIA_IER
+    LDA #&82 : STA SYSVIA_IER
     LDA #&40 : STA UVIA_ACR     \ T1 continuous
     LDA #&7F : STA UVIA_IER
     LDA #&C0 : STA UVIA_IER     \ T1 interrupt on

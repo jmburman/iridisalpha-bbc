@@ -16,6 +16,8 @@ by image * 2 + shift, of 128 entries per row:
                       sprite box plus 16 (keeps y positive)
   SPR_TABLE + &300    last drawn row minus 16, for drawing upside down
   SPR_TABLE + &280    sideways RAM bank the routine lives in
+  SPR_TABLE + &380    restore routine low bytes
+  SPR_TABLE + &400    restore routine high bytes
 
 <defs.asm> gives IMG_<name> numbers for the program. <boot.txt> is the
 !BOOT that loads the planet and every sprite file.
@@ -23,10 +25,15 @@ by image * 2 + shift, of 128 entries per row:
 Each draw routine is straight-line code for one image at one pixel shift
 (MODE 2 has two pixels per byte, so odd x positions need their own copy).
 Fully transparent bytes cost nothing; solid bytes are a plain store;
-the rest read, mask and write the screen. On entry:
+the rest read, mask and write the screen. Every byte the routine changes
+is saved first, to SAVE_BASE + 16 * n + X for the routine's n-th byte, so
+X picks one of 16 interleaved save areas (buffer * 8 + slot). The matching
+restore routine, called with the same registers and pointers, puts those
+bytes back. On entry to either:
 
   C = 0, sp_lines (zp, 2 bytes) -> line_lo table + y, sp_lineh -> line_hi
-  table + y, sp_x = x byte column * 8 (2 bytes). Uses A, Y, ptr.
+  table + y, sp_x = x byte column * 8 (2 bytes), X = save area.
+  Uses A, Y, ptr; keeps X.
 
 C64 multicolour sprite bit pairs map to MODE 2 logical colours:
   00 transparent, 01 -> 4 ($D025), 11 -> 5 ($D026), 10 -> the sprite's own.
@@ -58,16 +65,20 @@ IMAGES += [('SAUCER', 0xA0, 7, False)]
 BANKS = [(4, 0x9800, 0xC000, 'SPRITES'), (5, 0x8000, 0xC000, 'SPRITE5'),
          (6, 0x8000, 0xC000, 'SPRITE6'), (7, 0x8000, 0xC000, 'SPRITE7')]
 ENTRIES = 128
-TABLE_BYTES = 7 * ENTRIES
+TABLE_BYTES = 9 * ENTRIES
+SAVE_BASE = 0x0E00
+SAVE_AREAS = 16
+MAX_SAVED = 64          # bytes one routine may change: 16 areas x 64 = &0E00-&11FF
 BOX_OFFSET = 16
 
 def code_size(lines):
-    n = 1
+    n = 2
     for line in lines:
         if all(m == 0xFF for m, _ in line):
             continue
-        n += 14
-        n += sum(6 if m == 0 else 10 for m, _ in line if m != 0xFF)
+        n += 28
+        n += sum(12 if m == 0 else 13 for m, _ in line if m != 0xFF)
+        n += sum(7 for m, _ in line if m != 0xFF)
     return n
 
 def mode2_bits(colour, right):
@@ -109,22 +120,31 @@ def bytes_for(rows, shift):
     return out
 
 def routine(label, lines):
+    """The draw routine (saving what it covers) and its restore routine."""
     code = ['.%s' % label]
+    rest = ['.%s_r' % label]
+    n = 0
     for i, line in enumerate(lines):
         if all(m == 0xFF for m, _ in line):
             continue
-        code.append('    LDY #%d : LDA (sp_lines),Y : ADC sp_x : STA ptr' % i)
-        code.append('    LDA (sp_lineh),Y : ADC sp_x+1 : STA ptr+1')
+        for out in (code, rest):
+            out.append('    LDY #%d : LDA (sp_lines),Y : ADC sp_x : STA ptr' % i)
+            out.append('    LDA (sp_lineh),Y : ADC sp_x+1 : STA ptr+1')
         for c, (mask, data) in enumerate(line):
             if mask == 0xFF:
                 continue
+            save = 'STA &%04X,X' % (SAVE_BASE + SAVE_AREAS * n)
             if mask == 0:
-                code.append('    LDY #%d : LDA #&%02X : STA (ptr),Y' % (c * 8, data))
+                code.append('    LDY #%d : LDA (ptr),Y : %s : LDA #&%02X : STA (ptr),Y' % (c * 8, save, data))
             else:
-                code.append('    LDY #%d : LDA (ptr),Y : AND #&%02X : ORA #&%02X : STA (ptr),Y'
-                            % (c * 8, mask, data))
+                code.append('    LDY #%d : LDA (ptr),Y : %s : AND #&%02X : ORA #&%02X : STA (ptr),Y'
+                            % (c * 8, save, mask, data))
+            rest.append('    LDY #%d : LDA &%04X,X : STA (ptr),Y' % (c * 8, SAVE_BASE + SAVE_AREAS * n))
+            n += 1
+    assert n <= MAX_SAVED, (label, n)
     code.append('    RTS')
-    return code
+    rest.append('    RTS')
+    return code + rest
 
 def main():
     out_asm, out_defs, out_boot = sys.argv[1:4]
@@ -160,6 +180,8 @@ def main():
     out += rows_of('HI(%s)' % e[0] for e in entries)
     for k in (1, 2, 3, 4, 5):
         out += rows_of(str(e[k]) for e in entries)
+    out += rows_of('LO(%s_r)' % e[0] for e in entries)
+    out += rows_of('HI(%s_r)' % e[0] for e in entries)
     out += bodies[0]
     out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', '']
     boot = ['*SRLOAD PLANET1 8000 4', '*SRLOAD SPRITES 9800 4']

@@ -17,6 +17,8 @@ SPR_W     = SPR_TABLE + &180
 SPR_FIRST = SPR_TABLE + &200
 SPR_BANK  = SPR_TABLE + &280
 SPR_LAST  = SPR_TABLE + &300
+SPR_RLO   = SPR_TABLE + &380
+SPR_RHI   = SPR_TABLE + &400
 
 NUM_OBJ  = 8            \ 0 = Gilby, 1 = lower Gilby, 2-4 saucers, 5-7 lower saucers
 MAX_X    = 160 - 14     \ widest sprite is 7 bytes when shifted
@@ -93,103 +95,54 @@ SAUCER_BOTTOM = 50
     RTS
 }
 
-\ Remove what the hidden buffer showed last time, newest first. The
-\ Gilbies (slots 0 and 1) can fly over the planets, so they put back the
-\ bytes saved from under them; the saucers stay in the black sky and are
-\ simply zeroed. This must run before sync_back scrolls the buffer, while
-\ the band memory still matches the saved bytes.
+\ Remove what the hidden buffer showed last time, newest first, by
+\ running each sprite's restore routine: it puts back the bytes its draw
+\ routine saved (see tools/make_sprites.py). This must run before
+\ sync_back scrolls the buffer, while the band memory and line tables
+\ still match what was drawn.
 .erase_objects
 {
     LDX #NUM_OBJ - 1
 .obj
     STX slot
-    TXA : CLC : ADC ebase : TAY
-    LDA er_h,Y : BNE used
-    JMP next
-.used
-    STA rowc
-    LDA er_w,Y : STA col        \ 6 or 7 bytes wide
-    LDA er_xl,Y : STA sp_x
-    LDA er_xh,Y : STA sp_x+1
-    LDA er_y,Y : STA eline
-    LDA #0 : STA er_h,Y
-    CPX #2 : BCS zero_line
-    JSR restore_rect
-    JMP done_obj
-.zero_line
-    LDY eline
-    CLC
-    LDA (tlo),Y : ADC sp_x : STA ptr
-    LDA (thi),Y : ADC sp_x+1 : STA ptr+1
-    LDA #0
-    LDX col : CPX #7 : BNE z6
-    LDY #48 : STA (ptr),Y
-.z6
-    FOR c, 5, 0, -1
-        LDY #c * 8 : STA (ptr),Y
-    NEXT
-    INC eline
-    DEC rowc
-    BNE zero_line
-.done_obj
-    LDX slot
+    TXA : CLC : ADC ebase : TAX
+    LDY er_r,X : BEQ next
+    LDA #0 : STA er_r,X
+    DEY
+    LDA SPR_RLO,Y : STA sp_vec
+    LDA SPR_RHI,Y : STA sp_vec+1
+    LDA er_ll,X : STA sp_lines : STA sp_lineh
+    LDA er_lh,X : STA sp_lines+1
+    LDA er_hh,X : STA sp_lineh+1
+    LDA er_xl,X : STA sp_x
+    LDA er_xh,X : STA sp_x+1
+    JSR call_sprite
 .next
+    LDX slot
     DEX
-    BMI done
-    JMP obj
-.done
+    BPL obj
     RTS
 }
 
-\ Save area for slot (0 or 1) in buffer back: one page each, &0E00-&11FF
-\ (A = &0E + back * 2 + slot)
-
-\ Put back the saved bytes under a Gilby (rowc lines, col bytes, from line
-\ eline at sp_x)
-.rs_line
-    LDY eline
+\ Call the sprite routine at sp_vec for routine index Y, in its own
+\ sideways RAM bank; keeps X (the save area)
+.call_sprite
+{
+    LDA SPR_BANK,Y
+    CMP #DATA_BANK
+    BNE other_bank
     CLC
-    LDA (tlo),Y : ADC sp_x : STA ptr
-    LDA (thi),Y : ADC sp_x+1 : STA ptr+1
-    LDA col : CMP #7 : BNE rs_units + 8
-.rs_units
-    FOR c, 6, 0, -1
-        LDY #c * 8 : LDA &0E00,X : STA (ptr),Y : INX
-    NEXT
-    INC eline
-    DEC rowc
-    BNE rs_line
-    RTS
-.restore_rect
-    LDA back : ASL A : ORA slot : CLC : ADC #&0E
-    FOR c, 0, 6
-        STA rs_units + c * 8 + 4
-    NEXT
-    LDX #0
-    JMP rs_line
-
-\ Save the bytes a Gilby is about to cover (same parameters)
-.sv_line
-    LDY eline
+    JMP (sp_vec)
+.other_bank
+    \ page in the routine's bank, then the planet data's again
+    STA ROMSEL_COPY : STA ROMSEL
     CLC
-    LDA (tlo),Y : ADC sp_x : STA ptr
-    LDA (thi),Y : ADC sp_x+1 : STA ptr+1
-    LDA col : CMP #7 : BNE sv_units + 8
-.sv_units
-    FOR c, 6, 0, -1
-        LDY #c * 8 : LDA (ptr),Y : STA &0E00,X : INX
-    NEXT
-    INC eline
-    DEC rowc
-    BNE sv_line
+    JSR call
+    LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
     RTS
-.save_rect
-    LDA back : ASL A : ORA slot : CLC : ADC #&0E
-    FOR c, 0, 6
-        STA sv_units + c * 8 + 6
-    NEXT
-    LDX #0
-    JMP sv_line
+.call
+    JMP (sp_vec)
+}
 
 \ Per frame, before erasing: point the line tables, the sprite routines'
 \ pointers and ebase at the hidden buffer's own copies
@@ -226,45 +179,41 @@ SAUCER_BOTTOM = 50
 \ scroll offsets (up_ofs, lo_ofs). Only the Gilbies go over the bands:
 \ the upper one uses the normal table, the lower one (upside down) both.
 \ Each character row starts on a multiple of 8, so a row's 8 lines share
-\ a high byte and their low bytes never carry.
+\ a high byte and their low bytes never carry. Each buffer has its own
+\ unrolled row routines, so every store is a plain indexed one.
 .update_band_lines
 {
-    LDA tlo+1 : CLC : ADC #2 : STA trlo+1
-    ADC #1 : STA trhi+1
     JSR upper_ptr
-    LDY #UPPER_LINE
-    LDA #4 : STA rowc
+    LDX #UPPER_LINE
 .urow
-    LDX #8
-    LDA ptr : STA tmp
-.uln
-    LDA tmp : STA (tlo),Y
-    LDA ptr+1 : STA (thi),Y
-    INC tmp
-    INY
-    DEX
-    BNE uln
+    CLC
+    LDA ptr
+    LDY back : BNE u1
+    JSR band_row_0
+    JMP unext
+.u1
+    JSR band_row_1
+.unext
     JSR next_row
+    TXA : CLC : ADC #8 : TAX
+    CPX #UPPER_LINE + 32
     BNE urow
 
     JSR lower_ptr
-    LDY #LOWER_LINE
-    LDA #4 : STA rowc
+    LDX #LOWER_LINE
 .lrow
-    LDX #8
-    LDA ptr : STA tmp
-.lln
-    LDA tmp : STA (tlo),Y
-    LDA ptr+1 : STA (thi),Y
-    TYA : EOR #&FF : TAY
-    LDA tmp : STA (trlo),Y
-    LDA ptr+1 : STA (trhi),Y
-    TYA : EOR #&FF : TAY
-    INC tmp
-    INY
-    DEX
-    BNE lln
+    TXA : EOR #&FF : SEC : SBC #7 : TAY     \ reversed index of line X+7
+    LDA back : BNE l1
+    CLC : LDA ptr
+    JSR band_lrow_0
+    JMP lnext
+.l1
+    CLC : LDA ptr
+    JSR band_lrow_1
+.lnext
     JSR next_row
+    TXA : CLC : ADC #8 : TAX
+    CPX #LOWER_LINE + 32
     BNE lrow
     RTS
 
@@ -272,9 +221,45 @@ SAUCER_BOTTOM = 50
     CLC
     LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
     LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
-    DEC rowc
     RTS
 }
+
+\ One upper band row: lines X to X+7 start at A (low, C = 0) and ptr+1
+MACRO BAND_ROW base
+    FOR k, 0, 7
+        STA base + k,X
+        IF k < 7
+            ADC #1
+        ENDIF
+    NEXT
+    LDA ptr+1
+    FOR k, 0, 7
+        STA base + &100 + k,X
+    NEXT
+    RTS
+ENDMACRO
+
+\ One lower band row: also into the reversed tables, from index Y down
+MACRO BAND_LROW base
+    FOR k, 0, 7
+        STA base + k,X
+        STA base + &200 + 7 - k,Y
+        IF k < 7
+            ADC #1
+        ENDIF
+    NEXT
+    LDA ptr+1
+    FOR k, 0, 7
+        STA base + &100 + k,X
+        STA base + &300 + 7 - k,Y
+    NEXT
+    RTS
+ENDMACRO
+
+.band_row_0  BAND_ROW LINES
+.band_row_1  BAND_ROW LINES + &400
+.band_lrow_0 BAND_LROW LINES
+.band_lrow_1 BAND_LROW LINES + &400
 
 \ Draw every object into the hidden buffer and remember it there
 .draw_objects
@@ -309,7 +294,7 @@ SAUCER_BOTTOM = 50
     LDA slot : CMP #1 : BEQ flipped
     CMP #5 : BCS flipped
     LDA obj_y,X : CLC : ADC SPR_FIRST,Y
-    STA sp_lines : STA sp_lineh : STA top_line
+    STA sp_lines : STA sp_lineh
     LDA tlo+1 : STA sp_lines+1
     LDA thi+1 : STA sp_lineh+1
     JMP record
@@ -318,43 +303,22 @@ SAUCER_BOTTOM = 50
     \ 255 - (y - 12 - first)
     LDA #11 : SEC : SBC obj_y,X : CLC : ADC SPR_FIRST,Y
     STA sp_lines : STA sp_lineh
-    LDA obj_y,X : SEC : SBC #12 : SEC : SBC SPR_LAST,Y : STA top_line
     LDA tlo+1 : CLC : ADC #2 : STA sp_lines+1
     ADC #1 : STA sp_lineh+1
 .record
-    \ remember it for erasing this buffer next time
+    \ remember it for erasing this buffer next time; X = save area
     TXA : CLC : ADC ebase : TAX
-    LDA top_line : STA er_y,X
+    TYA : CLC : ADC #1 : STA er_r,X
+    LDA sp_lines : STA er_ll,X
+    LDA sp_lines+1 : STA er_lh,X
+    LDA sp_lineh+1 : STA er_hh,X
     LDA sp_x : STA er_xl,X
     LDA sp_x+1 : STA er_xh,X
-    LDA SPR_H,Y : STA er_h,X
-    LDA SPR_W,Y : STA er_w,X
-    LDA slot : CMP #2 : BCS no_save
-    \ a Gilby: save what's underneath first
-    LDA SPR_H,Y : STA rowc
-    LDA SPR_W,Y : STA col
-    LDA top_line : STA eline
-    TYA : PHA
-    JSR save_rect
-    PLA : TAY
-.no_save
-    LDA SPR_BANK,Y
-    CMP #DATA_BANK
-    BNE other_bank
-    CLC
-    JMP (sp_vec)
-.other_bank
-    \ page in the routine's bank, then the planet data's again
-    STA ROMSEL_COPY : STA ROMSEL
-    CLC
-    JSR call
-    LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
-    RTS
-.call
-    JMP (sp_vec)
+    JMP call_sprite
 }
 
-\ Plot the stars (all fixed for now) into the hidden buffer
+\ Plot the stars (all fixed for now) into the hidden buffer. Sprites put
+\ back what they cover, so this only runs when a buffer is built.
 .plot_stars
     FOR j, 0, 71
         LDA #((j MOD 4 = 0) AND &AA) OR ((j MOD 4 = 1) AND &55) OR ((j MOD 4 = 2) AND &22) OR ((j MOD 4 = 3) AND &14)
@@ -372,12 +336,13 @@ SAUCER_BOTTOM = 50
 .obj_dx  EQUB 0, 0, 1, LO(-1), 2, 0, 0, 0
 .obj_dy  EQUB 0, 0, 1, LO(-1), 1, 0, 0, 0
 
-\ What each buffer drew: index = buffer * 8 + object
-.er_y  SKIP 16
+\ What each buffer drew: index = buffer * 8 + object (= save area)
+.er_r  SKIP 16          \ routine index + 1, or 0 for nothing drawn
+.er_ll SKIP 16          \ sp_lines low (= sp_lineh low)
+.er_lh SKIP 16          \ sp_lines high
+.er_hh SKIP 16          \ sp_lineh high
 .er_xl SKIP 16
 .er_xh SKIP 16
-.er_h  SKIP 16
-.er_w  SKIP 16
 
 \ Template for the screen address of each display line. Band lines are
 \ filled in per buffer by update_band_lines; lines past the bottom sky

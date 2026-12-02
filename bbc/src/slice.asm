@@ -65,7 +65,7 @@ thi     = &A0           \ 2: and high bytes
 eline   = &A2           \ line being erased or saved
 trlo    = &A3           \ 2: hidden buffer's reversed line table, low bytes
 trhi    = &A5           \ 2: and high bytes
-top_line = &A7          \ top display line of the sprite being drawn
+twin_on = &A7           \ bit 7 set: also draw columns into their twin
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
@@ -114,7 +114,6 @@ GUARD &3000
     JSR erase_objects           \ before scrolling: Gilby restores band bytes
     JSR sync_back
     JSR update_band_lines
-    JSR plot_stars
     JSR draw_objects
     LDA #19 : JSR OSBYTE        \ wait for vsync
     JSR flip
@@ -173,6 +172,7 @@ INCLUDE "bbc/src/gilby.asm"
 .init_buffer
 {
     JSR draw_static
+    JSR plot_stars
     LDA #0 : STA wx : STA wx+1
     JSR full_redraw
     JMP save_state
@@ -309,6 +309,8 @@ INCLUDE "bbc/src/gilby.asm"
     LDA up_ofs : CMP #LO(RING_STEPS) : BNE up_ok
     LDA #0 : STA up_ofs : STA up_ofs+1
 .up_ok
+    LDA up_ofs : STA tmp : LDA up_ofs+1 : STA tmp+1
+    LDA #79 : JSR need_twin
     LDA #79 : JSR world_col     \ yc = wx + 79
     JSR upper_ptr
     LDA #79 : JSR ptr_add_col
@@ -321,6 +323,8 @@ INCLUDE "bbc/src/gilby.asm"
     LDA lo_ofs : BNE nb : DEC lo_ofs+1
 .nb
     DEC lo_ofs
+    LDA lo_ofs : STA tmp : LDA lo_ofs+1 : STA tmp+1
+    LDA #0 : JSR need_twin
     LDA #79 : JSR world_col
     JSR lower_ptr
     JMP draw_lower_col
@@ -344,6 +348,8 @@ INCLUDE "bbc/src/gilby.asm"
     LDA up_ofs : BNE nb2 : DEC up_ofs+1
 .nb2
     DEC up_ofs
+    LDA up_ofs : STA tmp : LDA up_ofs+1 : STA tmp+1
+    LDA #0 : JSR need_twin
     LDA #0 : JSR world_col      \ yc = wx
     JSR upper_ptr
     JSR draw_upper_col
@@ -354,6 +360,8 @@ INCLUDE "bbc/src/gilby.asm"
     LDA lo_ofs : CMP #LO(RING_STEPS) : BNE lo_ok
     LDA #0 : STA lo_ofs : STA lo_ofs+1
 .lo_ok
+    LDA lo_ofs : STA tmp : LDA lo_ofs+1 : STA tmp+1
+    LDA #79 : JSR need_twin
     LDA #0 : JSR world_col
     JSR lower_ptr
     LDA #79 : JSR ptr_add_col
@@ -461,6 +469,7 @@ INCLUDE "bbc/src/gilby.asm"
 }
 
 .full_redraw
+    LDA #&FF : STA twin_on
     LDA #0
     STA up_ofs : STA up_ofs+1 : STA lo_ofs : STA lo_ofs+1
     JSR redraw_upper
@@ -538,8 +547,12 @@ MACRO COPY16
     LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
 ENDMACRO
 
-\ Copy one 8-byte half-tile the same way
+\ Copy one 8-byte half-tile the same way. Only columns 0-79 of the ring
+\ (and their twins at 320-399) are ever on screen twice, so other columns
+\ skip the twin (twin_on bit 7 clear).
 MACRO COPY8
+    BIT twin_on
+    BPL single
     JSR set_twin
     FOR l, 0, 7
         LDY #l
@@ -547,10 +560,37 @@ MACRO COPY8
         STA (ptr),Y
         STA (ptr2),Y
     NEXT
+    JMP next_row
+.single
+    FOR l, 0, 7
+        LDY #l
+        LDA (src),Y
+        STA (ptr),Y
+    NEXT
+.next_row
     CLC
     LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
     LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
 ENDMACRO
+
+\ twin_on = &FF if ring column A + (tmp) (offset 0-319, A 0 or 79) is
+\ below 80 or at 320 or more, else 0
+.need_twin
+{
+    CLC
+    ADC tmp : STA tmp
+    LDA tmp+1 : ADC #0 : STA tmp+1
+    BNE high                    \ 256 or more
+    LDA tmp : CMP #80 : BCC yes
+.no
+    LDA #0 : STA twin_on
+    RTS
+.high
+    LDA tmp : CMP #LO(320) : BCC no
+.yes
+    LDA #&FF : STA twin_on
+    RTS
+}
 
 \ src = tile base + A * 16
 MACRO TILE_SRC base
@@ -628,7 +668,9 @@ ENDMACRO
     COPY8
     LDA mp+1 : CLC : ADC #4 : STA mp+1
     DEX
-    BNE lp
+    BEQ done
+    JMP lp
+.done
     RTS
 }
 
@@ -651,7 +693,9 @@ ENDMACRO
     COPY8
     LDA mp+1 : SEC : SBC #4 : STA mp+1
     DEX
-    BNE lp
+    BEQ done
+    JMP lp
+.done
     RTS
 }
 
