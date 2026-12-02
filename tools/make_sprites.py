@@ -134,9 +134,9 @@ def wave_groups(path):
 # (bbc/src/waves.asm, from WAVES_ORG); routines fill banks 5-7 first, then
 # the top of bank 4 from SPRITE4_ORG.
 WAVES_ORG = 0xA100
-SPRITE4_ORG = 0xB600
+SPRITE4_ORG = 0xC000     # end of the wave code; no sprites in bank 4 now
 BANKS = [(5, 0x8000, 0xC000, 'SPRITE5'), (6, 0x8000, 0xC000, 'SPRITE6'),
-         (7, 0x8000, 0xC000, 'SPRITE7'), (4, SPRITE4_ORG, 0xC000, 'SPRITE4')]
+         (7, 0x8000, 0xC000, 'SPRITE7')]
 ENTRIES = 128
 TABLE_BYTES = 9 * ENTRIES
 OWN = -1                # pixel in the sprite's own colour, set at draw time
@@ -148,7 +148,7 @@ ZP_OWN = 0xA8           # own_l, own_r, own_lr
 # Everything else spills from &0400-&07FF into &0C00-&0DFF, &0F00-&0FFF and
 # &1000-&11FF (soft keys, character definitions and filing system
 # workspace: all unused once the game has loaded).
-SAVE_GILBY = (4, [(0x0E00, 64)])
+SAVE_GILBY = (1, [(0x0E00, 64)])
 SAVE_OTHER = (24, [(0x0400, 42), (0x0C00, 21), (0x0F00, 10), (0x1000, 21)])
 
 def save_addr(save, n):
@@ -268,27 +268,70 @@ def font_char(mem, ch):
             out.append(nib << 4 | nib)
     return out
 
+# Generic (data-driven) images: drawn by gdraw / grest in main RAM
+# (objects.asm) from per-byte tables, about 2.3 times slower than compiled
+# code but a quarter of the size, so every ship can stay in memory. Data:
+#   N (bytes), L (lines), L x (line, index after its last byte),
+#   then N screen offsets, N masks, N data bytes, N own-colour masks.
+# Save areas: the ships' are blocks of 92 bytes, numbered 0-23 (X on
+# entry; objects.asm: gsave_lo/hi). Gilby's are &0E00 + X, X = 64 * area,
+# for his compiled and generic frames alike.
+GEN_BLOCK = 92
+
+def generic(label, lines, gilby=False):
+    offs, msks, dats, owns, ends = [], [], [], [], []
+    for i, line in enumerate(lines):
+        if all(m == 0xFF for m, _, _ in line):
+            continue
+        for c, (mask, data, own) in enumerate(line):
+            if mask == 0xFF:
+                continue
+            offs.append(c * 8)
+            msks.append(mask)
+            dats.append(data)
+            owns.append((0xAA if own & 1 else 0) | (0x55 if own & 2 else 0))
+        ends.append((i, len(offs)))
+    n = len(offs)
+    assert n <= (64 if gilby else GEN_BLOCK), (label, n)
+    entry = 'gdraw_g' if gilby else 'gdraw'
+    out = ['.%s LDA #LO(%s_d) : LDY #HI(%s_d) : JMP %s' % (label, label, label, entry),
+           '.%s_r LDA #LO(%s_d) : LDY #HI(%s_d) : JMP %s' % (label, label, label, entry.replace('draw', 'rest')),
+           '.%s_d' % label,
+           '    EQUB %d, %d' % (n, len(ends) | (0 if any(owns) else 0x80)),
+           '    EQUB ' + ', '.join('%d, %d' % e for e in ends)]
+    for arr in (offs, msks, dats, owns) if any(owns) else (offs, msks, dats):
+        for i in range(0, n, 16):
+            out.append('    EQUB ' + ', '.join('&%02X' % v for v in arr[i:i + 16]))
+    return out
+
+def generic_size(lines):
+    nl = sum(1 for l in lines if not all(m == 0xFF for m, _, _ in l))
+    nb = sum(1 for l in lines for m, _, _ in l if m != 0xFF)
+    return 20 + 2 + 2 * nl + 4 * nb
+
+# Gilby's flying frames stay compiled (he is on screen all the time);
+# his landing and take-off frames are generic.
+GILBY_COMPILED = {'GILBY_LEFT', 'GILBY_RIGHT', 'GILBY_TURNING'}
+
 def main():
     out_asm, out_defs, out_boot = sys.argv[1:4]
     pairs = wave_pairs(sys.argv[4]) if len(sys.argv) > 4 else []
     global ENEMY_MEM
     mem, _ = c64mem.load([os.path.join(SRC, 'charset.asm'), os.path.join(SRC, 'sprites.asm')])
     ENEMY_MEM, _ = c64mem.load([os.path.join(SRC, 'enemy_sprites.asm')])
-    images = []
-    all_images = [(n, p, o, f, SAVE_GILBY) for n, p, o, f in IMAGES]
-    lut = {}
-    for ptr in sorted(set(p for p, _ in pairs + BULLETS)):
-        lut[ptr] = len(all_images)
-        all_images.append(('E%02X' % ptr, ptr, OWN, False, SAVE_OTHER))
-    saves = []
-    for name, ptr, own, flip, save in all_images:
-        rows = pixels(mem, ptr, own, flip)
+    # (name, C64 pointer, own colour, kind) with kind 'c' compiled Gilby,
+    # 'g' generic Gilby, 's' ship
+    imgs = []
+    for name, ptr, own, flip in IMAGES:
+        imgs.append((name, ptr, own, 'c' if name in GILBY_COMPILED else 'g'))
+    ship_ptrs = sorted(set(p for p, _ in pairs + BULLETS))
+    for ptr in ship_ptrs:
+        imgs.append(('E%02X' % ptr, ptr, OWN, 's'))
+    info = []
+    for name, ptr, own, kind in imgs:
+        rows = pixels(mem, ptr, own, False)
         used = [i for i, r in enumerate(rows) if any(p is not None for p in r)] or [0]
-        images.append((name, used[0], used[-1], rows[used[0]:used[-1] + 1]))
-        saves.append(save)
-    # Every image gets its even-x routine; then odd-x copies go in, smallest
-    # first, while there is room. Without one, an odd x draws with the even
-    # routine one pixel to the left (as Gilby always does).
+        info.append((used[0], used[-1], rows[used[0]:used[-1] + 1]))
     pcs = [b[1] for b in BANKS]
     bodies = [[] for _ in BANKS]
     def alloc(size):
@@ -297,46 +340,43 @@ def main():
                 pcs[i] += size
                 return i
         return None
-    made = {}
-    jobs = []
-    for k, ((name, first, last, rows), save) in enumerate(zip(images, saves)):
-        for shift in (0, 1):
-            if shift and save is SAVE_GILBY:
-                continue
-            lines = bytes_for(rows, shift)
-            jobs.append((shift, code_size(lines, name in COMPACT), k, lines))
-    # Odd copies go in by animation (all frames or none, so a ship doesn't
-    # jitter as it animates), in the order the waves first use them: level
-    # 1 first. Bullets are their own group.
-    order = {}
-    by_ptr = {all_images[k][1]: k for k in range(len(images)) if saves[k] is SAVE_OTHER}
+    def place(k, shift):
+        name, ptr, own, kind = imgs[k]
+        first, last, rows = info[k]
+        lines = bytes_for(rows, shift)
+        label = 'spr_%s_%d' % (name.lower(), shift)
+        if kind == 'c':
+            size = code_size(lines)
+        else:
+            size = generic_size(lines)
+        bank_i = alloc(size)
+        if bank_i is None:
+            return None
+        if kind == 'c':
+            bodies[bank_i] += routine(label, lines, SAVE_GILBY)
+        else:
+            bodies[bank_i] += generic(label, lines, kind == 'g')
+        return (label, (first - BOX_OFFSET) & 0xFF, BANKS[bank_i][0])
+    # Every image's even-x version first; routine numbers: Gilby's frames
+    # are 0-18 (IMG_GILBY_...), then each ship's even version, followed by
+    # its odd version when there is room (SPR_ODD says so).
+    even = {}
+    for k in range(len(imgs)):
+        even[k] = place(k, 0)
+        assert even[k], 'no room for ' + imgs[k][0]
+    # odd copies for ships, by animation and level (as wave_groups)
+    by_ptr = {imgs[k][1]: k for k in range(len(imgs)) if imgs[k][3] == 's'}
     groups = [{p} for p, _ in BULLETS] + (wave_groups(sys.argv[4]) if len(sys.argv) > 4 else [])
     merged = []
     for g in groups:
         g = {p for p in g if p in by_ptr and not any(p in m for m in merged)}
         if g:
             merged.append(g)
-    for i, g in enumerate(merged):
-        for p in g:
-            order[by_ptr[p]] = i
-    even = [j for j in jobs if j[0] == 0]
-    odd = {k: j for j in jobs if j[0] == 1 for k in [j[2]]}
+    odd = {}
     dropped = []
-    def place(job):
-        shift, size, k, lines = job
-        name, first, last, rows = images[k]
-        bank_i = alloc(size)
-        assert bank_i is not None, 'no room for ' + name
-        label = 'spr_%s_%d' % (name.lower(), shift)
-        bodies[bank_i] += routine(label, lines, saves[k], name in COMPACT)
-        made[(k, shift)] = (label, len(rows), 6 + shift, (first - BOX_OFFSET) & 0xFF,
-                            BANKS[bank_i][0], (last - BOX_OFFSET) & 0xFF)
-    for job in even:
-        place(job)
     for g in merged:
         ks = [by_ptr[p] for p in sorted(g)]
-        saved = list(pcs)
-        need = [odd[k][1] for k in ks]
+        need = [generic_size(bytes_for(info[k][2], 1)) for k in ks]
         trial = list(pcs)
         ok = True
         for n in sorted(need, reverse=True):
@@ -347,30 +387,39 @@ def main():
             else:
                 ok = False
         if ok:
-            for k in sorted(ks, key=lambda k: -odd[k][1]):
-                place(odd[k])
+            for k in sorted(ks, key=lambda k: -generic_size(bytes_for(info[k][2], 1))):
+                odd[k] = place(k, 1)
+                assert odd[k]
         else:
-            dropped += [images[k][0] for k in ks]
-    entries = []
-    for k in range(len(images)):
-        entries.append(made[(k, 0)])
-        entries.append(made.get((k, 1), made[(k, 0)]))
+            dropped += [imgs[k][0] for k in ks]
+    entries = []      # (label, first, bank, odd)
+    number = {}
+    for k in range(len(imgs)):
+        number[k] = len(entries)
+        entries.append(even[k] + (1 if k in odd else 0,))
+        if k in odd:
+            entries.append(odd[k] + (0,))
+    lut = {imgs[k][1]: number[k] for k in by_ptr.values()}
     if dropped:
         print('even x only (no room):', ' '.join(dropped))
-    print('free:', ' '.join('%s &%04X' % (b[3], b[2] - pcs[i]) for i, b in enumerate(BANKS)))
-    assert len(entries) <= ENTRIES
-    pad = ''.join([', 0'] * (ENTRIES - len(entries)))
+    print('%d routines; free:' % len(entries), ' '.join('%s &%04X' % (b[3], b[2] - pcs[i]) for i, b in enumerate(BANKS)))
+    N = len(entries)
+    assert N <= 255
     out = ['\\ Generated by tools/make_sprites.py - do not edit.', '',
-           'ORG &9800', 'GUARD &C000', '.spr_start', '.spr_table']
-    def rows_of(vals):
-        vals = list(vals) + ['0'] * (ENTRIES - len(entries))
-        return ['    EQUB ' + ', '.join(vals[i:i + 16]) for i in range(0, ENTRIES, 16)]
-    out += rows_of('LO(%s)' % e[0] for e in entries)
-    out += rows_of('HI(%s)' % e[0] for e in entries)
-    for k in (1, 2, 3, 4, 5):
-        out += rows_of(str(e[k]) for e in entries)
-    out += rows_of('LO(%s_r)' % e[0] for e in entries)
-    out += rows_of('HI(%s_r)' % e[0] for e in entries)
+           'ORG &9800', 'GUARD &C000', '.spr_start']
+    def arr(label, vals):
+        res = ['.%s' % label]
+        vals = list(vals)
+        for i in range(0, len(vals), 16):
+            res.append('    EQUB ' + ', '.join(vals[i:i + 16]))
+        return res
+    out += arr('spr_lo', ('LO(%s)' % e[0] for e in entries))
+    out += arr('spr_hi', ('HI(%s)' % e[0] for e in entries))
+    out += arr('spr_first', (str(e[1]) for e in entries))
+    out += arr('spr_bank', (str(e[2]) for e in entries))
+    out += arr('spr_rlo', ('LO(%s_r)' % e[0] for e in entries))
+    out += arr('spr_rhi', ('HI(%s_r)' % e[0] for e in entries))
+    out += arr('spr_odd', (str(e[3]) for e in entries))
     out += ['.enemy_lut']
     row = [lut.get(v, 0xFF) for v in range(256)]
     out += ['    EQUB ' + ', '.join('%d' % x for x in row[i:i + 32]) for i in range(0, 256, 32)]
@@ -393,7 +442,14 @@ def main():
     boot.append('*RUN SLICE')
     open(out_asm, 'w').write('\n'.join(out))
     defs = ['\\ Generated by tools/make_sprites.py - do not edit.', '']
-    defs += ['IMG_%s = %d' % (img[0], i) for i, img in enumerate(images)]
+    defs += ['IMG_%s = %d' % (imgs[k][0], number[k]) for k in range(len(imgs)) if imgs[k][3] != 's']
+    base = 0x9800
+    for i, name in enumerate(('SPR_LO', 'SPR_HI', 'SPR_FIRST', 'SPR_BANK', 'SPR_RLO', 'SPR_RHI', 'SPR_ODD')):
+        defs.append('%s = &%04X' % (name, base + i * N))
+    defs.append('ENEMY_LUT = &%04X' % (base + 7 * N))
+    defs.append('ENEMY_OWN = &%04X' % (base + 7 * N + 256))
+    defs.append('TEXT_FONT = &%04X' % (base + 7 * N + 256 + 32))
+    defs.append('GEN_BLOCK = %d' % GEN_BLOCK)
     defs += ['own_l = &%02X' % ZP_OWN, 'own_r = &%02X' % (ZP_OWN + 1), 'own_lr = &%02X' % (ZP_OWN + 2)]
     defs += ['BOX_OFFSET = %d' % BOX_OFFSET, 'WAVES_ORG = &%04X' % WAVES_ORG, 'SPRITE4_ORG = &%04X' % SPRITE4_ORG, '']
     open(out_defs, 'w').write('\n'.join(defs))

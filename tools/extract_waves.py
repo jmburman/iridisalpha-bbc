@@ -2,8 +2,8 @@
 
 Usage: python3 -I tools/extract_waves.py <ia.prg> <ld2.prg> <labels.txt> <out.asm> <root>...
 
-bbc/src/wave_data.asm is made with the roots planet1Level1Data
-planet1Level2Data planet1Level3Data.
+bbc/src/wave_data.asm is made with the roots planet1Level1Data to
+planet1Level20Data, in order.
 
 The C64 build (see c64/Makefile; 64tass) gives ia.prg and its labels; the
 wave records at $1000-$1917 come from c64/src/level_data/level_data2.asm,

@@ -21,11 +21,17 @@
     LDA #31 : STA CRTC_DATA
     LDA #8 : STA CRTC_REG       \ no interlace: every frame 312 lines
     LDA #0 : STA CRTC_DATA
+    \ Wait for two vsyncs: if the CRTC was on row 31 when R7 changed, the
+    \ first one can come mid-frame and the split would never lock.
+    LDY #2
+.sync
     LDA #2 : STA SYSVIA_IFR
 .wait
     LDA SYSVIA_IFR
     AND #2
     BEQ wait
+    DEY
+    BNE sync
     LDA #LO(T_TOP) : STA UVIA_T1LL
     LDA #HI(T_TOP) : STA UVIA_T1CH
     LDA #LO(D_TOP_UPPER - 2) : STA UVIA_T1LL
@@ -92,6 +98,7 @@
     LDA split_latch_hi,X : STA UVIA_T1LH
     CPX #4                      \ the bottom section is starting
     BNE not_bottom
+    INC split_frames            \ once a frame: the game's clock
     LDA split_m1 : STA UVIA_T2CL
     LDA split_m1+1 : STA UVIA_T2CH
 .not_bottom
@@ -107,6 +114,7 @@
 }
 
 .split_step EQUB 0
+.split_frames EQUB 0
 .ula_phase EQUB 0
 \ Palettes: physical colour EOR 7, with the entry number on top
 \ MODE 2: as vdu_init sets them. MODE 1: black, red, yellow, white (in

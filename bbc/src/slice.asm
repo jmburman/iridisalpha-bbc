@@ -73,6 +73,8 @@ ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 ORG &1A00               \ &0E00-&19FF: sprite save areas and line tables
 GUARD &3000
 
+INCLUDE "bbc/src/line_tables.asm"
+
 .start
     LDA #22 : JSR OSWRCH
     LDA #2  : JSR OSWRCH
@@ -110,9 +112,26 @@ GUARD &3000
     JSR split_start
 
 .main_loop
+    \ Run the game once for every frame since the last pass, so it keeps
+    \ the C64's speed when a busy frame takes longer than 20ms to draw
+    LDA split_frames : TAX
+    SEC : SBC last_frames
+    STX last_frames
+    BEQ one
+    CMP #3 : BCC ticks
+    LDA #2                      \ at most one frame of catching up
+    BNE ticks
+.one
+    LDA #1
+.ticks
+    STA catch_up
+    STA pass_ticks
+.tick
     JSR move_world
     JSR update_objects
     JSR waves_frame             \ the attack waves (waves.asm, bank 4)
+    DEC catch_up
+    BNE tick
     JSR map_wave_sprites
     JSR select_tables
     JSR erase_objects           \ before scrolling: Gilby restores band bytes
@@ -248,11 +267,17 @@ INCLUDE "bbc/src/gilby.asm"
 \ further behind than that is shown up to a column behind and catches up
 \ next time, which it does because the most Gilby can move in two frames
 \ is less than MAX_STEPS on average.
+\ A pass that ran the game twice (catching up) may take twice as many.
 MAX_STEPS = 3
 .cap_steps
 {
-    LDA dist : CMP #MAX_STEPS + 1 : BCC ok
-    LDA #MAX_STEPS : STA dist
+    LDA pass_ticks : LSR A      \ C = 1 for a normal pass
+    LDA #MAX_STEPS
+    BCS cap
+    ASL A
+.cap
+    CMP dist : BCS ok           \ dist <= cap
+    STA dist
 .ok
     RTS
 }
@@ -758,6 +783,10 @@ ENDMACRO
     RTS
 }
 
+.last_frames EQUB 0
+.catch_up EQUB 0
+.pass_ticks EQUB 1
+
 .panel_colours                  \ MODE 1 (split.asm): white, red
     EQUB &FF, &0F
 
@@ -780,4 +809,4 @@ ENDMACRO
 .vdu_init_end
 
 .end
-SAVE "SLICE", start, end
+SAVE "SLICE", &1A00, end, start

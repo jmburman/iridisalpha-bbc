@@ -166,8 +166,8 @@ gilbyCurrentState   = g_state
     LDA #0 : STA src+1
     LDA dormant_text,X
     ASL A : ASL A : ROL src+1 : ASL A : ROL src+1 : ASL A : ROL src+1
-    CLC : ADC #LO(text_font) : STA src
-    LDA src+1 : ADC #HI(text_font) : STA src+1
+    CLC : ADC #LO(TEXT_FONT) : STA src
+    LDA src+1 : ADC #HI(TEXT_FONT) : STA src+1
     JSR text_cell
     LDY #15
 .tc
@@ -319,7 +319,7 @@ gilbyCurrentState   = g_state
     JSR enemy_image
     BCS u_hide
     STA obj_img+1,Y
-    LDA enemy_own,X : STA obj_own+1,Y
+    LDA ENEMY_OWN,X : STA obj_own+1,Y
     JMP u_next
 .u_hide
     LDA #HIDDEN : STA obj_img+1,Y
@@ -354,7 +354,7 @@ gilbyCurrentState   = g_state
     JSR enemy_image
     BCS l_hide
     STA obj_img+7,Y
-    LDA enemy_own,X : STA obj_own+7,Y
+    LDA ENEMY_OWN,X : STA obj_own+7,Y
     JMP l_next
 .l_hide
     LDA #HIDDEN : STA obj_img+7,Y
@@ -380,12 +380,12 @@ gilbyCurrentState   = g_state
 }
 
 \ A = image number for C64 sprite value A; C set if there is none. The
-\ caller takes the colour from enemy_own (see tools/make_sprites.py).
+\ caller takes the colour from ENEMY_OWN (see tools/make_sprites.py).
 .enemy_image
 {
     STY tmp
     TAY
-    LDA enemy_lut,Y
+    LDA ENEMY_LUT,Y
     LDY tmp
     CMP #HIDDEN
     BEQ none
