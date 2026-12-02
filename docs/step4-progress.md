@@ -35,3 +35,23 @@ Ships each get their C64 colour: logical colours 8-15 are set to the steady colo
 
 - Sprites that are partly off the top or the sides of the screen are not drawn, so they pop in and out at the edges.
 - Frame headroom is about 0.9ms in the worst case, so the panel and sound will need more savings.
+
+## Sprite memory: the next big design question
+
+Compiled sprites are fast, but they are big: about 800 bytes per image per pixel shift, counting the restore routine. Planet 1 level 1 already fills sideways RAM banks 5, 6 and 7 and the top of bank 4 (Gilby's 19 frames take about 26KB of that).
+
+Counting what the C64 wave data can show, by following every record from each planet's 20 levels:
+
+| Planet | Wave records | Distinct ship sprites | (sprite, colour) pairs |
+|---|---|---|---|
+| 1 | 60 | 76 | 152 |
+| 2 | 48 | 71 | 140 |
+| 3 | 70 | 87 | 176 |
+| 4 | 51 | 56 | 117 |
+| 5 | 53 | 60 | 98 |
+
+At today's sizes planet 1 alone would need about 250KB of compiled sprites, so the full game can't keep every ship in memory the way the C64 does. Options, roughly in the order I'd try them:
+
+1. Apply the ship's colour at draw time (a zero-page colour byte ORed in) instead of compiling one image per colour. Halves the count, costs about 0.2ms a frame.
+2. Load each level's ship sprites from disc into one sideways RAM bank when the level starts, behind the C64's level entry sequence. A level uses a handful of sprites, so this fits.
+3. If that's still too slow or too big, fall back to pre-shifted bitmaps with a generic plotter for the ships, which is smaller but roughly twice as slow per byte.
