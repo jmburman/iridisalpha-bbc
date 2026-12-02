@@ -413,7 +413,9 @@ def main():
            for c in range(32)]
     out += ['.enemy_own', '    EQUB ' + ', '.join('&%02X' % v for v in own)]
     out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', 'ASSERT spr_end <= &%04X' % WAVES_ORG, '']
-    boot = ['*SRLOAD PLANET1 8000 7 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG,
+    # the title picture is the loading screen; VDU 21 stops BASIC echoing
+    # the rest of this file over it (flow.asm turns VDU output back on)
+    boot = ['MODE1:VDU23,1,0;0;0;0;:OSCLI"LOAD TITLE":VDU21', '*SRLOAD PLANET1 8000 7 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG,
             '*SRLOAD GAME 8340 4 Q']
     for i in range(len(BANKS)):
         if not bodies[i]:

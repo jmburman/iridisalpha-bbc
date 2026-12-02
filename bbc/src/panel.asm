@@ -57,6 +57,11 @@ ASSERT game_start = &8340       \ tools/make_sprites.py boot line
     LDA levelRestartInProgress : BEQ alive
     JMP flow_life_over
 .alive
+    \ the end of attract mode (title.asm)
+    LDA attractModeSelected : BEQ playing
+    LDA attractModeCountdown : BNE playing
+    JMP flow_attract_over
+.playing
     JSR UpdateScores
     LDA controlPanelColorDoesntNeedUpdating
     BEQ no_colour
@@ -100,8 +105,7 @@ ASSERT game_start = &8340       \ tools/make_sprites.py boot line
 \ Draw cell X (kept) into both buffers
 .panel_cell
 {
-    LDA cell_lo,X : STA pp
-    LDA cell_hi,X : STA pp+1
+    JSR cell_addr : STY crow
     \ glyph: characters &00-&3F are 0-63, &80-&BF are 64-127
     LDA #0 : STA pg+1
     LDA PANEL_CH,X : STA shown_ch,X
@@ -113,7 +117,7 @@ ASSERT game_start = &8340       \ tools/make_sprites.py boot line
     \ colour and mode
     LDA PANEL_COL,X : STA shown_col,X
     AND #15 : TAY
-    LDA cell_row,X
+    LDA crow
     CMP #1 : BEQ two
     CMP #2 : BEQ two
     LDA cm1,Y : STA pmask
@@ -185,12 +189,28 @@ ENDMACRO
     M2 0 : M2 10 : M2 2 : M2 3 : M2 5 : M2 1 : M2 4 : M2 8
     M2 8 : M2 2 : M2 5 : M2 4 : M2 10 : M2 1 : M2 3 : M2 10
 
-.cell_lo
-    FOR i, 0, 159 : EQUB LO(PANEL_ADDR + (i DIV 40) * ROW_BYTES + (i MOD 40) * 16) : NEXT
-.cell_hi
-    FOR i, 0, 159 : EQUB HI(PANEL_ADDR + (i DIV 40) * ROW_BYTES + (i MOD 40) * 16) : NEXT
-.cell_row
-    FOR i, 0, 159 : EQUB i DIV 40 : NEXT
+\ pp = the screen address of cell X (kept), Y = its row (0-3)
+.cell_addr
+{
+    TXA
+    LDY #0
+.row
+    CMP #40 : BCC col
+    SBC #40
+    INY
+    BNE row
+.col
+    STA pp
+    LDA #0 : STA pp+1
+    ASL pp : ROL pp+1 : ASL pp : ROL pp+1
+    ASL pp : ROL pp+1 : ASL pp : ROL pp+1   \ column x 16
+    LDA pp : CLC : ADC row_lo,Y : STA pp
+    LDA pp+1 : ADC row_hi,Y : STA pp+1
+    RTS
+.row_lo FOR r, 0, 3 : EQUB LO(PANEL_ADDR + r * ROW_BYTES) : NEXT
+.row_hi FOR r, 0, 3 : EQUB HI(PANEL_ADDR + r * ROW_BYTES) : NEXT
+}
+.crow EQUB 0
 
 \ Gilby's death (C64 iridisalpha.asm lines 3749-3950). The explosion
 \ uses the six bullet slots on each planet; when it ends,
@@ -321,6 +341,8 @@ TEARDROP_EXPLOSION1 = &FC
 
 INCLUDE "bbc/src/flow.asm"
 INCLUDE "bbc/src/sn.asm"
+INCLUDE "bbc/src/title.asm"
+INCLUDE "bbc/src/title_music.asm"
 energyChangeCounter = tmpc
 gilbyIsOverLand = g_over_land
 

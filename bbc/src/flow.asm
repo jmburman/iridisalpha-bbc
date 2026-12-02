@@ -15,21 +15,31 @@
     LDA g_state,X : STA gilby_start,X
     DEX
     BPL cp
+    LDA #6 : JSR OSWRCH         \ !BOOT turned VDU output off (VDU 21)
+    JMP flow_start              \ title.asm
 }
-\ fall through
-.flow_start
-    \ (step 9: the title screen goes here)
+
 .flow_new_game
 {
     LDX #&FF : TXS
+    JSR new_game_state
+    LDA #0 : STA attractModeCountdown
+    LDA #LO(read_joystick) : STA joy_call + 1
+    LDA #HI(read_joystick) : STA joy_call + 2
+    JMP flow_life
+}
+
+.new_game_state
+{
     LDA #2 : STA gilbiesLeft    \ three Gilbies, as gilbiesLeft starts on the C64
     JSR waves_init
     JSR panel_new
     LDA #0
     STA pointsEarnedTopPlanetByte1 : STA pointsEarnedTopPlanetByte2
     STA pointsEarnedBottomPlanetByte1 : STA pointsEarnedBottomPlanetByte2
+    RTS
 }
-\ fall through
+
 .flow_life
 {
     LDX #&FF : TXS
@@ -125,6 +135,9 @@
 .flow_life_over
 {
     LDX #&FF : TXS
+    LDA attractModeSelected : BEQ playing
+    JMP flow_attract_over
+.playing
     JSR split_stop
     JSR text_mode
     DEC gilbiesLeft
@@ -190,7 +203,7 @@
     LDY #11 : JSR txt_str
     LDA #250 : JSR wait_frames
     LDA #100 : JSR wait_frames
-    JMP flow_start
+    JMP flow_start              \ title.asm
 }
 
 \ Restart message A (0-15) from txtRestartLevelMsg: 0-7 on row 4,

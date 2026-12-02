@@ -116,7 +116,13 @@ cpu.debugInstruction.add((addr) => {
 
 // Wait for the game to start (boot loads everything from disc)
 let bootFrames = 0;
-for (; bootFrames < 4000 && !inGame; bootFrames += 10) await s.runFrames(10);
+// (pressing RETURN now and then, to start a game from the title screen)
+for (; bootFrames < 4000 && !inGame; bootFrames += 10) {
+    if (bootFrames % 100 === 50) s.keyDown("Enter");
+    if (bootFrames % 100 === 70) s.keyUp("Enter");
+    await s.runFrames(10);
+}
+s.keyUp("Enter");
 if (!inGame) { console.log("game never reached main_loop"); process.exit(1); }
 console.log(`boot: about ${(bootFrames / 50).toFixed(1)}s`);
 

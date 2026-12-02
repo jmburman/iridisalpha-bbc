@@ -40,6 +40,7 @@ J_UP = 1 : J_DOWN = 2 : J_LEFT = 4 : J_RIGHT = 8 : J_FIRE = 16
     DEC g_joy_rate
     BNE no_joy
     LDA #2 : STA g_joy_rate
+.joy_call                       \ attract mode (title.asm) changes this call
     JSR read_joystick
     JSR planet_in
     JSR check_over_land
