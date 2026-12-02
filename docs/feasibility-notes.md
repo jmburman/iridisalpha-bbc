@@ -64,3 +64,15 @@ These are to be checked against the BENCH results.
 Software sprites + software planet redraw = ~87 ms per frame, about 11 fps. Not good enough.
 Next: test CRTC split-screen ("vertical rupture") hardware scrolling for the planet bands, and faster
 (unrolled/compiled) sprite routines.
+
+## Split-screen hardware scrolling test (SCROLL)
+
+`bbc/src/scroll.asm` splits the picture into five CRTC frames (TOP sky, UPPER planet, MID gap, LOWER planet,
+BOTTOM panel + blanking), reprogramming R4/R6/R7/R12/R13 from User VIA timer 1 interrupts started at each
+vsync. Both planet bands scroll by hardware in opposite directions, one byte column (2 MODE 2 pixels) per
+frame, at 50 fps. Per frame the CPU only draws one 32-byte column per band. Each band has 2,240 bytes of
+slack memory; after 280 steps it jumps back and redraws the band once (~2,560 bytes).
+
+Result in jsbeeb (Master 128, MOS 3.20): stable picture, bands move in opposite directions, static areas
+untouched, clean across band resets (checked at frames 200, 220, 330, 345, 1200).
+See `docs/images/scroll-test-jsbeeb.png`.

@@ -405,12 +405,6 @@ FOR i, 0, 15
 NEXT
 .spr_y EQUB 40,46,52,58,64,70,108,114, 120,126,150,156,162,168,174,186
 
-\ MODE 2 byte helpers: L = left pixel colour, R = right pixel colour
-MACRO PIX l, r
-    lb = (l AND 8) * 16 + (l AND 4) * 8 + (l AND 2) * 4 + (l AND 1) * 2
-    rb = (r AND 8) * 8 + (r AND 4) * 4 + (r AND 2) * 2 + (r AND 1)
-    EQUB lb + rb
-ENDMACRO
 
 \ A 12x21 diamond sprite. Colour 0 is transparent.
 \ Pixel (px,py) is inside if |px-5.5| + |py-10| * 0.6 < 6
