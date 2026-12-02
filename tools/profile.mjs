@@ -9,6 +9,12 @@
 // addresses after each JSR in build/listing.txt, and prints the worst and
 // average time of each phase and of the whole frame's work (main_loop up
 // to the vsync wait). Interrupts that land inside a phase count against it.
+//
+// Testing hooks (env):
+//   POKE="frame:label[+n]=value;..."  write a byte at that frame (through
+//                                    the current memory map: bank 4 is
+//                                    normally paged in between frames)
+//   PEEK="label[+n],..."             print those bytes at the end
 
 import { readFileSync, writeFileSync } from "fs";
 import path from "path";
@@ -65,6 +71,7 @@ const countNames = (process.env.COUNT || "").split(",").filter(Boolean);
 const countAddrs = new Map(Object.entries(labels).filter(([a, n]) => countNames.includes(n)).map(([a, n]) => [+a, n]));
 let counts = {}, worstCounts = {};
 let framePhases = {}, worstFrame = {};
+const allWork = [];
 const byStart = new Map(checkpoints.map((c) => [c.start, c]));
 const byEnd = new Map(checkpoints.map((c) => [c.end, c]));
 cpu.debugInstruction.add((addr) => {
@@ -94,6 +101,7 @@ cpu.debugInstruction.add((addr) => {
         framePhases = {};
         work.max = Math.max(work.max, d); work.sum += d; work.n++;
         if (d > 19.9) work.over++;
+        allWork.push(d);
         loopT = null;
     }
     return false;
@@ -120,8 +128,21 @@ const script = [
     [1300, ["KeyX", "Comma"]],
     [1400, ["KeyZ"]],
 ];
+const addrOf = {};
+for (const [a, n] of Object.entries(labels)) addrOf[n] = parseInt(a, 10);
+const where = (spec) => {
+    const [n, off] = spec.split("+");
+    if (!(n in addrOf)) throw new Error("no label " + n);
+    return addrOf[n] + parseInt(off || "0", 10);
+};
+const pokes = (process.env.POKE || "").split(";").filter(Boolean).map((p) => {
+    const [f, rest] = p.split(":");
+    const [spec, v] = rest.split("=");
+    return { f: parseInt(f, 10), addr: where(spec), v: parseInt(v, 16) };
+});
 let held = [];
 for (let f = 0; f < FRAMES; f++) {
+    for (const p of pokes) if (p.f === f) cpu.writemem(p.addr, p.v);
     const step = script.filter((x) => x[0] <= f).pop();
     if (step && step[1] !== held) {
         for (const k of held) s.keyUp(k);
@@ -133,6 +154,10 @@ for (let f = 0; f < FRAMES; f++) {
 for (const k of held) s.keyUp(k);
 
 console.log(`frames timed: ${work.n}, worst work ${work.max.toFixed(2)}ms, average ${(work.sum / work.n).toFixed(2)}ms, frames over 19.9ms: ${work.over}`);
+{
+    const w = [...allWork].sort((a, b) => b - a);
+    console.log(`slowest frames: ${w.slice(0, 12).map((x) => x.toFixed(1)).join(" ")}; 99th percentile ${w[Math.floor(w.length / 100)].toFixed(2)}ms`);
+}
 for (const c of checkpoints) {
     const st = stats[c.name];
     if (!st.n) continue;
@@ -140,5 +165,7 @@ for (const c of checkpoints) {
     console.log(`  ${c.name.padEnd(20)} worst ${st.max.toFixed(2).padStart(6)}ms  avg ${(st.sum / st.n).toFixed(2).padStart(6)}ms${wc}`);
 }
 console.log("worst frame: " + Object.entries(worstFrame).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", "));
+for (const spec of (process.env.PEEK || "").split(",").filter(Boolean))
+    console.log(`${spec} = &${cpu.readmem(where(spec)).toString(16).toUpperCase().padStart(2, "0")}`);
 if (shot) writeFileSync(shot, await s.screenshot());
 process.exit(0);

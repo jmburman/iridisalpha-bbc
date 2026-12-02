@@ -41,7 +41,6 @@ EXPLOSION_START      = &ED
 BLANK_SPRITE         = &F0
 GILBY_AIRBORNE_LEFT  = IMG_GILBY_LEFT      \ compared with g_sprite
 GILBY_AIRBORNE_RIGHT = IMG_GILBY_RIGHT
-planet1Level1Data          = wave_A050
 planet1Level1Data2ndStage  = wave_A078
 
 BLACK = 0 : WHITE = 1 : RED = 2 : CYAN = 3 : PURPLE = 4 : GREEN = 5
@@ -56,18 +55,179 @@ gilbyCurrentState   = g_state
 \ Set up the tables for a new game on planet 1 level 1
 .waves_init
 {
-    LDA #LO(WAVE_ROOT) : STA topPlanetLevelDataLoPtr : STA bottomPlanetLevelDataLoPtr
-    LDA #HI(WAVE_ROOT) : STA topPlanetLevelDataHiPtr : STA bottomPlanetLevelDataHiPtr
-    LDY #37                     \ UpdateLevelData: byte 37 of the level
-    LDA WAVE_ROOT,Y
-    STA topPlanetStepsBetweenAttackWaveUpdates
-    STA bottomPlanetStepsBetweenAttackWaveUpdates
+    \ As the C64 starts a game (DetectGameOrAttractMode, EnterMainControlLoop):
+    \ planet 1 above and below, level 1, the lower planet dormant
+    JSR InitializePlanetProgressArrays
+    LDA #1
+    STA currentTopPlanet : STA currentBottomPlanet
+    STA lowerPlanetActivated
+    LDA #&80 : STA lo_dorm
     LDA #0
+    STA oldTopPlanetIndex : STA oldBottomPlanetIndex
+    STA topPlanetPointerIndex : STA bottomPlanetPointerIndex
+    STA bonusBountiesEarned : STA bonusAwarded
     STA currentStepsBetweenTopPlanetAttackWaves
     STA currentStepsBetweenBottomPlanetAttackWaves
     STA levelEntrySequenceActive
+    STA lo_wake : STA lo_wake+1
+    JSR set_speed_limit
+    JMP MapPlanetProgressToLevelText
+}
+
+\ Gilby's top speed: $0C while the lower planet is dormant, $18 once it
+\ is active (the C64's AccelerateGilbyLeft / AccelerateGilbyRight)
+.set_speed_limit
+{
+    LDX #0
+    LDA lowerPlanetActivated : BEQ active
+    INX
+.active
+    LDA speed_limits,X : STA gilbySpeedLimit
+    LDA speed_limits+2,X : STA gilbySpeedLimit+1
+    RTS
+.speed_limits
+    EQUB &18, &0C, &E6, &F4
+}
+.gilbySpeedLimit EQUB &18, &E6
+
+\ Each buffer's lower band waiting to be drawn, since the lower planet
+\ woke up (bit 7 set)
+.lo_wake EQUB 0, 0
+
+\ Called after sync_back: wake the hidden buffer's lower band if needed
+.wake_lower
+{
+    LDX back
+    LDA lo_wake,X : BPL done
+    LDA #0 : STA lo_wake,X
+    JSR clear_text_row
+    LDA #&FF : STA twin_on
+    JSR redraw_lower
+.done
     RTS
 }
+
+\ The dormant lower planet (DrawLowerPlanetWhileInactive): a strip of
+\ surface on its third row, the warp gate, and a line of text in the
+\ bottom section. Called by full_redraw instead of redraw_lower, with the
+\ lower band at offset 0, where it then stays until the planet wakes.
+.draw_dormant
+{
+    \ clear the band (its first 2560 bytes are what offset 0 shows)
+    LDA #HI(LOWER_BASE) : STA ptr+1
+    LDY #0 : STY ptr
+    TYA
+.clr
+    STA (ptr),Y
+    INY
+    BNE clr
+    INC ptr+1
+    LDX ptr+1
+    CPX #HI(LOWER_BASE + BAND_BYTES)
+    BNE clr
+    \ surface strip, band row 2 (C64 row 14)
+    LDX #39
+.surf
+    LDA dormant_surface,X : STA tmp
+    LDA #2 : JSR dormant_tile
+    DEX
+    BPL surf
+    \ warp gate: 4 x 4 characters at columns 4-7
+    LDX #15
+.gate
+    LDA dormant_gate,X : STA tmp
+    TXA : PHA
+    AND #3 : CLC : ADC #4 : TAX         \ column
+    PLA : PHA : LSR A : LSR A           \ row
+    JSR dormant_tile
+    PLA : TAX
+    DEX
+    BPL gate
+    \ text, C64 row 18 = row 2 of the bottom section
+    LDX #39
+.text
+    LDA #0 : STA src+1
+    LDA dormant_text,X
+    ASL A : ASL A : ROL src+1 : ASL A : ROL src+1 : ASL A : ROL src+1
+    CLC : ADC #LO(text_font) : STA src
+    LDA src+1 : ADC #HI(text_font) : STA src+1
+    JSR text_cell
+    LDY #15
+.tc
+    LDA (src),Y : STA (ptr),Y
+    DEY
+    BPL tc
+    DEX
+    BPL text
+    RTS
+}
+
+\ ptr = row 2 of the bottom section, character column X
+.text_cell
+{
+    LDA #0 : STA ptr+1
+    TXA
+    ASL A : ASL A : ROL ptr+1 : ASL A : ROL ptr+1 : ASL A : ROL ptr+1
+    CLC : ADC #LO(BOTTOM_ADDR + 2 * ROW_BYTES) : STA ptr
+    LDA ptr+1 : ADC #HI(BOTTOM_ADDR + 2 * ROW_BYTES) : STA ptr+1
+    RTS
+}
+
+\ Blank the text row (before the lower band is drawn for real)
+.clear_text_row
+{
+    LDX #39
+.lp
+    JSR text_cell
+    LDA #0
+    LDY #15
+.c
+    STA (ptr),Y
+    DEY
+    BPL c
+    DEX
+    BPL lp
+    RTS
+}
+
+\ Copy planet tile tmp to lower band row A, character column X (keeps X)
+.dormant_tile
+{
+    TAY
+    LDA #0 : STA ptr+1
+    TXA
+    ASL A : ASL A : ROL ptr+1 : ASL A : ROL ptr+1 : ASL A : ROL ptr+1
+    CLC : ADC row_lo,Y : STA ptr
+    LDA ptr+1 : ADC row_hi,Y : STA ptr+1
+    LDA #0 : STA src+1
+    LDA tmp
+    ASL A : ASL A : ROL src+1 : ASL A : ROL src+1 : ASL A : ROL src+1
+    CLC : ADC #LO(TILES_UP) : STA src
+    LDA src+1 : ADC #HI(TILES_UP) : STA src+1
+    LDY #15
+.cp
+    LDA (src),Y : STA (ptr),Y
+    DEY
+    BPL cp
+    RTS
+.row_lo
+    FOR r, 0, 3 : EQUB LO(LOWER_BASE + r * ROW_BYTES) : NEXT
+.row_hi
+    FOR r, 0, 3 : EQUB HI(LOWER_BASE + r * ROW_BYTES) : NEXT
+}
+
+\ C64 surfaceDataInactiveLowerPlanet, secondLevelSurfaceDataInactivePlanet
+\ (in row order) and textForInactiveLowerPlanet (screen codes)
+.dormant_surface
+    EQUB &01,&03,&01,&03,&01,&03,&01,&03,&01,&03,&01,&03,&01,&03,&01,&03
+    EQUB &01,&03,&01,&03,&01,&03,&01,&03,&01,&03,&01,&03,&01,&03,&1D,&1F
+    EQUB &00,&02,&00,&02,&00,&02,&00,&02
+.dormant_gate
+    EQUB &30,&32,&38,&3A,&31,&33,&39,&3B,&34,&36,&3C,&3E,&35,&37,&3D,&3F
+.dormant_text
+    EQUB &20,&20,&17,&01,&12,&10,&20,&07,&01,&14,&05,&20,&20,&20,&20,&20
+    EQUB &20,&20,&07,&09,&0C,&02,&19,&20,&20,&20,&03,&0F,&12,&05,&20,&20
+    EQUB &0E,&0F,&14,&2D,&03,&0F,&12,&05
 
 \ Once a frame, in the C64's order (PerformMainGameUpdate): the wave
 \ interpreter, then movement, bullets and the lower planet's bullets.
@@ -78,6 +238,14 @@ gilbyCurrentState   = g_state
     JSR PerformMainGameProcessing
     JSR UpdateAndAnimateAttackShips
     JSR UpdateBulletPositions
+    \ the lower planet woke up (CheckProgressInPlanet): draw its band in
+    \ both buffers and let Gilby go full speed
+    LDA lowerPlanetActivated : BNE asleep
+    BIT lo_dorm : BPL asleep
+    LDA #0 : STA lo_dorm
+    LDA #&80 : STA lo_wake : STA lo_wake+1
+    JSR set_speed_limit
+.asleep
     LDA gilbyExploding : BEQ no_flash
     DEC gilbyExploding
 .no_flash
@@ -109,6 +277,7 @@ gilbyCurrentState   = g_state
     JSR enemy_image
     BCS u_hide
     STA obj_img+1,Y
+    LDA enemy_own,X : STA obj_own+1,Y
     JMP u_next
 .u_hide
     LDA #HIDDEN : STA obj_img+1,Y
@@ -116,6 +285,16 @@ gilbyCurrentState   = g_state
     DEY
     BNE upper
 
+    \ the dormant lower planet shows no ships and no Gilby
+    LDA lowerPlanetActivated : BEQ lower_on
+    LDA #HIDDEN : STA obj_img+1
+    LDY #6
+.hide
+    STA obj_img+7,Y
+    DEY
+    BNE hide
+    RTS
+.lower_on
     LDY #6
 .lower
     LDA lowerPlanetAttackShipsXPosArray+1,Y : STA tmp
@@ -133,6 +312,7 @@ gilbyCurrentState   = g_state
     JSR enemy_image
     BCS l_hide
     STA obj_img+7,Y
+    LDA enemy_own,X : STA obj_own+7,Y
     JMP l_next
 .l_hide
     LDA #HIDDEN : STA obj_img+7,Y
@@ -157,18 +337,13 @@ gilbyCurrentState   = g_state
     RTS
 }
 
-\ A = image number for C64 sprite value A in colour index X; C set if
-\ there is none
+\ A = image number for C64 sprite value A; C set if there is none. The
+\ caller takes the colour from enemy_own (see tools/make_sprites.py).
 .enemy_image
 {
-    STA tmp+1
-    LDA enemy_slot,X
-    BMI none
-    CLC : ADC #HI(enemy_lut) : STA src+1
-    LDA #LO(enemy_lut) : STA src
     STY tmp
-    LDY tmp+1
-    LDA (src),Y
+    TAY
+    LDA enemy_lut,Y
     LDY tmp
     CMP #HIDDEN
     BEQ none
@@ -188,6 +363,14 @@ gilbyCurrentState   = g_state
 .pauseModeSelected           EQUB 0
 .gilbyHasJustDied            EQUB 0
 .lowerPlanetActivated        EQUB 1
+.progressDisplaySelected EQUB 0
+.bonusAwarded EQUB 0
+.unusedVariable3 EQUB 0
+.enemiesKilledBottomPlanetSinceLastUpdate EQUB 0
+.unusedVariable1 EQUB 0
+.enemiesKilledTopPlanetSinceLastUpdate EQUB 0
+.oldBottomPlanetIndex EQUB 0
+.oldTopPlanetIndex EQUB 0
 .topPlanetPointerIndex       EQUB 0
 .bottomPlanetPointerIndex    EQUB 0
 .gilbyExploding              EQUB 0, 0
@@ -225,12 +408,362 @@ transferToUpperPlanetSoundEffect = 0
 .DrawPlanetProgressPointers
 .IncreaseEnergyTopOnly
 .IncreaseEnergyBottomOnly
-.UpdateTopPlanetProgressData
-.UpdateBottomPlanetProgressData
 .DecreaseEnergyStorage
 .UpdateCoreEnergyValues
 .ProcessGilbyExplosion
     RTS
+
+\ Level progress (the level number goes in levelDigitsTop/Bottom, as
+\ the C64 puts it on screen, for the panel to show when it is ported)
+.levelDigitsTop    EQUB &30, &30
+.levelDigitsBottom EQUB &30, &30
+
+\ ---- C64 iridisalpha.asm lines 3394-3632
+.updateLevelForBottomPlanet
+    EQUB &01
+.currentLevelInCurrentPlanet
+    EQUB &09
+\-------------------------------------------------------
+\ UpdateLevelText
+\-------------------------------------------------------
+.UpdateLevelText
+    LDA #&01
+    STA hasEnteredNewLevel
+    LDA updateLevelForBottomPlanet
+    BNE b55BD
+
+    LDA #&30
+    STA levelDigitsTop
+    STA levelDigitsTop + 1
+    LDX currentLevelInCurrentPlanet
+    BEQ b55B6
+
+    \ Update the current level (top planet)
+.b55A1
+    INC levelDigitsTop + 1
+    LDA levelDigitsTop + 1
+    CMP #&3A
+    BNE b55B3
+    LDA #&30
+    STA levelDigitsTop + 1
+    INC levelDigitsTop
+.b55B3
+    DEX
+    BNE b55A1
+
+.b55B6
+    LDA oldTopPlanetIndex
+    PHA
+    JMP UpdateLevelData
+
+
+    \ Update the current level (bottom planet)
+.b55BD
+    LDA #&30
+    STA levelDigitsBottom
+    STA levelDigitsBottom + 1
+    LDX currentLevelInCurrentPlanet
+    BEQ b55DF
+
+.b55CA
+    INC levelDigitsBottom + 1
+    LDA levelDigitsBottom + 1
+    CMP #&3A
+    BNE b55DC
+    LDA #&30
+    STA levelDigitsBottom + 1
+    INC levelDigitsBottom
+.b55DC
+    DEX
+    BNE b55CA
+.b55DF
+    LDA oldBottomPlanetIndex
+    PHA
+
+\-------------------------------------------------------
+\ UpdateLevelData
+\-------------------------------------------------------
+.UpdateLevelData
+    LDA #LO(levelDataPerPlanet)
+    STA levelDataPtrLo
+    LDA #HI(levelDataPerPlanet)
+    STA levelDataPtrHi
+
+    \ Get the current planet
+    PLA
+    TAX
+    BEQ b55FF
+
+    \ X is the current planet.
+    \ Move the pointer to the location in levelDataPerPlanet for the
+    \ current planet.
+.b55EF
+    LDA levelDataPtrLo
+    CLC
+    ADC #&28
+    STA levelDataPtrLo
+    LDA levelDataPtrHi
+    ADC #&00
+    STA levelDataPtrHi
+    DEX
+    BNE b55EF
+
+    \ Use currentLevelInCurrentPlanet as an index into the section
+    \ of levelDataPerPlanet for the level in the current planet. What we're
+    \ retrieving here is a pointer to the data in planetData.
+.b55FF
+    LDA currentLevelInCurrentPlanet
+    ASL A
+    TAY
+    LDA (levelDataPtrLo),Y
+    PHA
+    INY
+    LDA (levelDataPtrLo),Y
+    PHA
+    LDA updateLevelForBottomPlanet
+    BNE b5644
+
+    \ Update the level data for the top planet
+    PLA
+    STA topPlanetLevelDataLoPtr
+    STA levelDataPtrLo
+    PLA
+    STA topPlanetLevelDataHiPtr
+    STA levelDataPtrHi
+    LDY #&26
+    LDX oldTopPlanetIndex
+    LDA enemiesKilledTopPlanetsSinceLastUpdate,X
+    BEQ b5628
+    BNE b562A
+
+    \ Byte 38: (Index $26) Number of ships in wave.
+    \ Y is $26
+.b5628
+    LDA (levelDataPtrLo),Y
+.b562A
+    STA enemiesKilledTopPlanetsSinceLastUpdate,X
+    LDA enemiesKilledTopPlanetSinceLastUpdate
+    BNE b5638
+    LDA enemiesKilledTopPlanetsSinceLastUpdate,X
+    STA enemiesKilledTopPlanetSinceLastUpdate
+.b5638
+    DEY
+    \ Byte 37: (Index $25) Number of waves in data.
+    LDA (levelDataPtrLo),Y
+    STA topPlanetStepsBetweenAttackWaveUpdates
+    LDA #&00
+    STA unusedVariable1
+    RTS
+
+    \ Update the level data for the bottom planet.
+.b5644
+    PLA
+    STA bottomPlanetLevelDataLoPtr
+    STA levelDataPtrLo
+    PLA
+    STA bottomPlanetLevelDataHiPtr
+    STA levelDataPtrHi
+    LDY #&26
+    LDX oldBottomPlanetIndex
+    LDA enemiesKilledBottomPlanetsSinceLastUpdate,X
+    BEQ b565C
+    BNE b565E
+.b565C
+    LDA (levelDataPtrLo),Y
+.b565E
+    STA enemiesKilledBottomPlanetsSinceLastUpdate,X
+    LDA enemiesKilledBottomPlanetSinceLastUpdate
+    BNE b566C
+    LDA enemiesKilledBottomPlanetsSinceLastUpdate,X
+    STA enemiesKilledBottomPlanetSinceLastUpdate
+.b566C
+    DEY
+    LDA (levelDataPtrLo),Y
+    STA bottomPlanetStepsBetweenAttackWaveUpdates
+    LDA #&00
+    STA unusedVariable3
+    RTS
+
+\-------------------------------------------------------
+\ UpdateTopPlanetProgressData
+\-------------------------------------------------------
+.UpdateTopPlanetProgressData
+    STX temporaryStorageForXRegister
+    LDX oldTopPlanetIndex
+    DEC enemiesKilledTopPlanetsSinceLastUpdate,X
+    LDA enemiesKilledTopPlanetSinceLastUpdate
+    BNE b568C
+    LDA enemiesKilledTopPlanetsSinceLastUpdate,X
+    STA enemiesKilledTopPlanetSinceLastUpdate
+.b568C
+    LDA enemiesKilledTopPlanetsSinceLastUpdate,X
+    BNE ReturnFromPlanetProgress
+    INC currentLevelInTopPlanets,X
+    LDA currentLevelInTopPlanets,X
+    CMP #&14
+    BNE b569E
+    DEC currentLevelInTopPlanets,X
+.b569E
+    LDA #&04
+    STA gilbyExploding
+    LDA #&03
+    STA starFieldInitialStateArray - &01
+    LDA currentLevelInTopPlanets,X
+    STA currentLevelInCurrentPlanet
+    LDA #&00
+    STA updateLevelForBottomPlanet
+    JSR CheckProgressInPlanet
+    JSR UpdateLevelText
+.ReturnFromPlanetProgress
+    LDX temporaryStorageForXRegister
+    RTS
+
+\-------------------------------------------------------
+\ UpdateBottomPlanetProgressData
+\-------------------------------------------------------
+.UpdateBottomPlanetProgressData
+    STX temporaryStorageForXRegister
+    LDX oldBottomPlanetIndex
+    DEC enemiesKilledBottomPlanetsSinceLastUpdate,X
+    LDA enemiesKilledBottomPlanetSinceLastUpdate
+    BNE b56D1
+    LDA enemiesKilledBottomPlanetsSinceLastUpdate,X
+    STA enemiesKilledBottomPlanetSinceLastUpdate
+.b56D1
+    LDA enemiesKilledBottomPlanetsSinceLastUpdate,X
+    BNE ReturnFromPlanetProgress
+    INC currentLevelInBottomPlanets,X
+    LDA currentLevelInBottomPlanets,X
+    CMP #&14
+    BNE b56E3
+    DEC currentLevelInBottomPlanets,X
+.b56E3
+    LDA #&04
+    STA gilbyExploding
+    LDA #&03
+    STA starFieldInitialStateArray - &01
+    LDA currentLevelInBottomPlanets,X
+    STA currentLevelInCurrentPlanet
+    LDA #&01
+    STA updateLevelForBottomPlanet
+    JSR CheckProgressInPlanet
+    JSR UpdateLevelText
+    JMP ReturnFromPlanetProgress
+
+\-------------------------------------------------------
+\ InitializePlanetProgressArrays
+\-------------------------------------------------------
+.InitializePlanetProgressArrays
+    LDX #&05
+    LDA #&00
+.b5705
+    STA bottomPlanetLevelDataHiPtr,X
+    STA enemiesKilledBottomPlanetsSinceLastUpdatePtr,X
+    STA currentLevelInTopPlanetsPtr,X
+    STA enemiesKilledTopPlanetsSinceLastUpdatePtr,X
+    DEX
+    BNE b5705
+    RTS
+
+\-------------------------------------------------------
+\ MapPlanetProgressToLevelText
+\-------------------------------------------------------
+.MapPlanetProgressToLevelText
+    LDX topPlanetPointerIndex
+    LDA currentLevelInTopPlanets,X
+    STA currentLevelInCurrentPlanet
+    LDA #&00
+    STA updateLevelForBottomPlanet
+    JSR UpdateLevelText
+    INC updateLevelForBottomPlanet
+    LDX bottomPlanetPointerIndex
+    LDA currentLevelInBottomPlanets,X
+    STA currentLevelInCurrentPlanet
+    JMP UpdateLevelText
+
+
+\ ---- C64 iridisalpha.asm CheckProgressInPlanet, CheckProgressInBottomPlanet
+\ CheckProgressInPlanet
+\-------------------------------------------------------
+.b5751                          \ (the RTS ending CalculatePointsForByte2 on the C64)
+    RTS
+.CheckProgressInPlanet
+    LDX #&09
+    LDA attractModeCountdown
+    BNE b5751
+    LDA #&13
+.b575C
+    CMP currentLevelInTopPlanets,X
+    BNE b5767
+    DEX
+    BPL b575C
+    INC bonusAwarded
+.b5767
+    LDA bonusBountiesEarned
+    BNE b5751
+    LDX oldTopPlanetIndex
+    LDY currentTopPlanet
+    LDX #&00
+.b5774
+    LDA enemiesKilledBottomPlanetsSinceLastUpdatePtr,Y
+    CMP everyThirdLevelInPlanet,X
+    BMI b578E
+    INX
+    DEY
+    BNE b5774
+    LDX currentTopPlanet
+    CPX currentBottomPlanet
+    BEQ b5791
+    INX
+    CPX currentBottomPlanet
+    BEQ b5791
+.b578E
+    JMP CheckProgressInBottomPlanet
+
+.b5791
+    LDA currentTopPlanet
+    CMP #&05
+    BEQ b578E
+    INC currentTopPlanet
+    INC progressDisplaySelected
+    LDA #&00
+    STA lowerPlanetActivated
+    JMP CheckProgressInBottomPlanet
+
+.everyThirdLevelInPlanet
+    EQUB &03,&06,&09,&0C,&0F
+\-------------------------------------------------------
+\ CheckProgressInBottomPlanet
+\-------------------------------------------------------
+.CheckProgressInBottomPlanet
+    LDY currentBottomPlanet
+    LDX #&00
+.b57B0
+    LDA currentLevelInTopPlanetsPtr,Y
+    CMP everyThirdLevelInPlanet,X
+    BMI b57CA
+    INX
+    DEY
+    BNE b57B0
+    LDX currentBottomPlanet
+    CPX currentTopPlanet
+    BEQ b57CB
+    INX
+    CPX currentTopPlanet
+    BEQ b57CB
+.b57CA
+    RTS
+
+.b57CB
+    LDA currentBottomPlanet
+    CMP #&05
+    BEQ b57CA
+    INC currentBottomPlanet
+    INC progressDisplaySelected
+    LDA #&00
+    STA lowerPlanetActivated
+    RTS
+
 
 \ ---- C64 iridisalpha.asm lines 1384-1434
 

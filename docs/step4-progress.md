@@ -55,3 +55,34 @@ At today's sizes planet 1 alone would need about 250KB of compiled sprites, so t
 1. Apply the ship's colour at draw time (a zero-page colour byte ORed in) instead of compiling one image per colour. Halves the count, costs about 0.2ms a frame.
 2. Load each level's ship sprites from disc into one sideways RAM bank when the level starts, behind the C64's level entry sequence. A level uses a handful of sprites, so this fits.
 3. If that's still too slow or too big, fall back to pre-shifted bitmaps with a generic plotter for the ships, which is smaller but roughly twice as slow per byte.
+
+## Step 4c: levels 1 to 3 and the dormant lower planet
+
+Jools chose to start the lower planet dormant, as the C64 does. Build: `iridis-step4c.ssd`.
+
+What it does now:
+
+- The game starts with only the upper planet live. The lower half shows the C64's inactive picture (a strip of surface, the warp gate and "WARP GATE  GILBY  CORE  NOT-CORE"), doesn't scroll, and has no ships or lower Gilby. Gilby's top speed is $0C, half the normal $18, as on the C64.
+- Level progression is the C64's code (UpdateTopPlanetProgressData, UpdateLevelData, CheckProgressInPlanet, ported line for line). Each level ends when its quota of ships (byte 38 of the level record) is shot. When planet 1 reaches level 3 complete, the lower planet wakes: both buffers redraw their lower band, its ships and Gilby appear, and Gilby gets full speed.
+- `wave_data.asm` now holds planet 1 levels 1, 2 and 3 (9 records). Levels 4 to 20 repeat level 3 until more sprites fit.
+- Level 2's bouncing rings are sprite values $3B-$3D, which the C64 swaps in from `enemy_sprites.asm` at $0840. `tools/make_sprites.py` now reads them from there.
+
+Sprite memory changes:
+
+- Option 1 from the list below is done: each ship sprite has one image, and its own colour is ORed in at draw time from three zero-page bytes. Cost is about 20 cycles per sprite.
+- Gilby's landing and take-off frames call a small `sp_line` helper for each line instead of inlining it. That saves about 6KB and costs about 0.25ms per Gilby, only while he's near the ground.
+- Odd-pixel copies are added per animation, level by level, while there is room. Ones without room draw at the even pixel to their left. Today that means level 1's explosions, level 2's rings and level 3's lickers move in 2-pixel steps. Everything else in level 1 keeps both copies.
+- Save areas for the ships now spill into &0C00-&0DFF, &0F00-&0FFF and &1000-&11FF (all unused once the game is loaded), so a ship can save up to 94 bytes.
+
+Frame time (jsbeeb, 3,000 frames, firing run):
+
+| Phase of the game | Worst frame | Average | Frames over 20ms |
+|---|---|---|---|
+| Lower planet dormant (levels 1-3) | 11.6ms | 7.3ms | 0 |
+| After it wakes, level 3 lickers above, saucers below | 22.7ms | 13.1ms | 44 of 2,953 (1.5%) |
+
+Plus two frames of about 57ms at the moment the lower planet wakes, one per buffer, while each redraws its whole lower band. The C64 flashes the screen there anyway.
+
+The 1.5% is new: level 3's lickers are the biggest ships so far (about 55 bytes each), and with both halves full the draw and erase phases reach 9.6ms and 6.1ms. Those frames show one vsync late, so the game slows a little while they last. It needs fixing before more levels go in.
+
+Testing hooks: `tools/profile.mjs` takes `POKE="frame:label=value;..."` and `PEEK="label,..."` so a test can jump ahead (for example, set `currentLevelInTopPlanets` to 2 to reach the wake-up quickly), and it now prints the slowest frames and the 99th percentile.

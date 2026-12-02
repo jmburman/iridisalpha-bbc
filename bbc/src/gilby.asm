@@ -173,7 +173,7 @@ ENDMACRO
     LDA #&1A : LDX #&1F : LDY #1 : JSR set_anim
 .no_turn_l
     INC c_speed
-    LDA c_speed : CMP #&18 : BNE rts2
+    LDA c_speed : CMP gilbySpeedLimit : BNE rts2
     DEC c_speed
 .rts2
     RTS
@@ -184,7 +184,7 @@ ENDMACRO
     LDA #&1F : LDX #&24 : LDY #1 : JSR set_anim
 .no_turn_r
     DEC c_speed
-    LDA c_speed : CMP #&E6 : BNE rts2
+    LDA c_speed : CMP gilbySpeedLimit+1 : BNE rts2
     INC c_speed
     RTS
 .decelerate

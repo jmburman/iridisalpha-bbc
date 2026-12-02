@@ -66,6 +66,7 @@ eline   = &A2           \ line being erased or saved
 trlo    = &A3           \ 2: hidden buffer's reversed line table, low bytes
 trhi    = &A5           \ 2: and high bytes
 twin_on = &A7           \ bit 7 set: also draw columns into their twin
+lo_dorm = &AB           \ bit 7 set: the lower planet is dormant (waves.asm)
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
@@ -116,6 +117,7 @@ GUARD &3000
     JSR select_tables
     JSR erase_objects           \ before scrolling: Gilby restores band bytes
     JSR sync_back
+    JSR wake_lower              \ waves.asm: the lower planet woke up
     JSR update_band_lines
     JSR draw_objects
     LDA #19 : JSR OSBYTE        \ wait for vsync
@@ -333,6 +335,9 @@ MAX_STEPS = 3
     JSR upper_ptr
     LDA #79 : JSR ptr_add_col
     JSR draw_upper_col
+    BIT lo_dorm : BPL lower_on  \ a dormant lower band stays put
+    RTS
+.lower_on
     \ lower band: offset - 1, 0 -> 320 first
     LDA lo_ofs : ORA lo_ofs+1 : BNE lo_ok
     LDA #LO(RING_STEPS) : STA lo_ofs
@@ -371,6 +376,9 @@ MAX_STEPS = 3
     LDA #0 : JSR world_col      \ yc = wx
     JSR upper_ptr
     JSR draw_upper_col
+    BIT lo_dorm : BPL lower_on
+    RTS
+.lower_on
     \ lower band: offset + 1, 320 -> 0
     INC lo_ofs : BNE nc : INC lo_ofs+1
 .nc
@@ -491,7 +499,8 @@ MAX_STEPS = 3
     LDA #0
     STA up_ofs : STA up_ofs+1 : STA lo_ofs : STA lo_ofs+1
     JSR redraw_upper
-    JMP redraw_lower
+    BIT lo_dorm : BPL redraw_lower
+    JMP draw_dormant            \ waves.asm
 
 \ Full band redraws (start-up, or after a big jump). These copy whole 16-byte characters
 \ where they can, which is about twice as fast as column by column.

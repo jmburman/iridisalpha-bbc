@@ -2,12 +2,16 @@
 
 Usage: python3 -I tools/extract_waves.py <ia.prg> <ld2.prg> <labels.txt> <out.asm> <root>...
 
+bbc/src/wave_data.asm is made with the roots planet1Level1Data
+planet1Level2Data planet1Level3Data.
+
 The C64 build (see c64/Makefile; 64tass) gives ia.prg and its labels; the
 wave records at $1000-$1917 come from c64/src/level_data/level_data2.asm,
 assembled on its own (it has no origin, so offset 0 is $1000). Together
 they are the game's memory as the wave interpreter (ACONT) sees it.
 
-Starting from the named root records (e.g. planet1Level1Data), this follows
+Starting from the named root records (planet 1's levels in order, e.g.
+planet1Level1Data planet1Level2Data ...), this follows
 every pointer a 40-byte wave record can hold and writes each record it
 reaches as BeebAsm data, with the pointers turned into labels so the data
 can live anywhere. It also writes the list of (sprite value, colour index)
@@ -92,6 +96,16 @@ def main():
     lines.append('\\ (sprite value, colour index) pairs these records show:')
     lines.append('\\ ' + ' '.join('%02X/%02X' % p for p in sorted(shown)))
     lines.append('WAVE_ROOT = %s' % label(names[roots[0]]))
+    for r in roots:
+        lines.append('%s = %s' % (r, label(names[r])))
+    # levelDataPerPlanet for planet 1 (the C64's has 5 planets x 20 levels,
+    # hi byte first). Levels past the last root repeat it for now.
+    lines.append('')
+    lines.append('\\ levelDataPerPlanet, planet 1 only (levels past %s repeat it)' % roots[-1])
+    lines.append('.levelDataPerPlanet')
+    for lv in range(20):
+        r = roots[min(lv, len(roots) - 1)]
+        lines.append('    EQUB HI(%s), LO(%s)' % (r, r))
     lines.append('attackWaveData = %s' % label(names['attackWaveData']))
     # PutProceduralByteInAccumulatorRegister reads 'random' bytes from the
     # page holding randomPlanetData, stepping only the low byte.

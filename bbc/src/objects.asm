@@ -75,6 +75,13 @@ MAX_X    = 160 - 14     \ widest sprite is 7 bytes when shifted
     RTS
 }
 
+\ Point ptr at sprite line Y (C = 0, stays 0): the compact sprite
+\ routines call this instead of doing it inline (tools/make_sprites.py)
+.sp_line
+    LDA (sp_lines),Y : ADC sp_x : STA ptr
+    LDA (sp_lineh),Y : ADC sp_x+1 : STA ptr+1
+    RTS
+
 \ Call the sprite routine at sp_vec for routine index Y, in its own
 \ sideways RAM bank; keeps X (the save area)
 .call_sprite
@@ -253,6 +260,10 @@ ENDMACRO
 
 .draw_one
 {
+    \ the sprite's own colour (enemies; see tools/make_sprites.py)
+    LDA obj_own,X : STA own_l
+    LSR A : STA own_r
+    ORA own_l : STA own_lr
     \ routine index = image * 2 + (x AND 1)
     LDA obj_x,X : AND #1 : STA tmp
     LDA obj_img,X : ASL A : ORA tmp : TAY
@@ -321,6 +332,7 @@ ENDMACRO
          FOR i, 2, NUM_OBJ - 1 : EQUB HIDDEN : NEXT
 .obj_x   SKIP NUM_OBJ
 .obj_y   SKIP NUM_OBJ
+.obj_own SKIP NUM_OBJ       \ own_l for the sprite's own colour
 
 \ What each buffer drew: index = buffer * NUM_OBJ + slot
 .er_r  SKIP 2 * NUM_OBJ     \ routine index + 1, or 0 for nothing drawn
