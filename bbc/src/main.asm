@@ -9,6 +9,8 @@ OSNEWL  = &FFE7
 OSBYTE  = &FFF4
 OSRDCH  = &FFE0
 
+END_OF_TEXT = &FF   \ strings can't end in 0: VDU parameters like 31,0,9 contain zeros
+
 ZP_PTR    = &70     \ 2 bytes: screen write pointer
 ZP_ROWS   = &72     \ character rows left to fill
 ZP_COL    = &73     \ current character column
@@ -45,6 +47,7 @@ GUARD &3000         \ code must stay below MODE 2 screen memory
     LDX #0
 .text_loop
     LDA title_text,X
+    CMP #END_OF_TEXT
     BEQ text_done
     JSR OSWRCH
     INX
@@ -58,6 +61,7 @@ GUARD &3000         \ code must stay below MODE 2 screen memory
     LDX #0
 .ok_loop
     LDA master_text,X
+    CMP #END_OF_TEXT
     BEQ machine_done
     JSR OSWRCH
     INX
@@ -66,6 +70,7 @@ GUARD &3000         \ code must stay below MODE 2 screen memory
     LDX #0
 .warn_loop
     LDA warn_text,X
+    CMP #END_OF_TEXT
     BEQ machine_done
     JSR OSWRCH
     INX
@@ -123,16 +128,16 @@ GUARD &3000         \ code must stay below MODE 2 screen memory
 .title_text
     EQUB 31,4,2,  17,3 : EQUS "IRIDIS ALPHA"
     EQUB 31,1,4,  17,6 : EQUS "BBC Master port"
-    EQUB 31,2,6,  17,7 : EQUS "Build test #1"
+    EQUB 31,2,6,  17,7 : EQUS "Build test #2"
     EQUB 31,0,9
-    EQUB 0
+    EQUB END_OF_TEXT
 
 .master_text
-    EQUB 17,2 : EQUS "Master 128: OK" : EQUB 0
+    EQUB 17,2 : EQUS "Master 128: OK" : EQUB END_OF_TEXT
 
 .warn_text
     EQUB 17,1 : EQUS "Not a Master!" : EQUB 13,10
-    EQUS "Needs MOS 3.x" : EQUB 0
+    EQUS "Needs MOS 3.x" : EQUB END_OF_TEXT
 
 \ MODE 2 byte with both pixels in colour c.
 \ Left pixel bits 7,5,3,1; right pixel bits 6,4,2,0.
