@@ -17,8 +17,6 @@ GUARD &9800
 .game_start
 ASSERT game_start = &8340       \ tools/make_sprites.py boot line
 
-pp = &BC                        \ 2: screen address of the cell
-pg = &BE                        \ 2: glyph address
 
 \ Copy the C64 panel to the cells and draw all of it (both buffers)
 \ A new game's panel: zero scores (the score digits live in PANEL_CH)
@@ -65,6 +63,7 @@ pg = &BE                        \ 2: glyph address
     JSR UpdateControlPanelColor
 .no_colour
     JSR UpdateControlPanelColors
+    JSR sn_update
 }
 \ fall through
 .panel_refresh
@@ -317,10 +316,11 @@ TEARDROP_EXPLOSION1 = &FC
     CPX #6
     BNE lp
     LDA #1 : STA levelRestartInProgress
-    RTS
+    JMP snd_restart
 }
 
 INCLUDE "bbc/src/flow.asm"
+INCLUDE "bbc/src/sn.asm"
 energyChangeCounter = tmpc
 gilbyIsOverLand = g_over_land
 

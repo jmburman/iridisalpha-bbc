@@ -82,7 +82,7 @@
     LDA gilby_start,X : STA g_state,X
     DEX
     BPL g
-    RTS
+    JMP sound_reset
 }
 .gilby_start SKIP joy - g_state
 .saved_ier EQUB 0
@@ -286,20 +286,19 @@
     RTS
 }
 
-\ Wait A vsyncs
+\ Wait A vsyncs, playing the sound effects
 .wait_frames
 {
     STA tcount
 .lp
     LDA #19 : JSR OSBYTE
+    JSR PlaySoundEffects
+    JSR sn_update
     DEC tcount
     BNE lp
     RTS
 }
 
-\ Sound effects (step 7)
-.snd_died
-    RTS
 
 .txtGilbiesLeft     EQUB 0 : EQUS "  GILBIES LEFT: 0.. "
 .txtRestartLevelMsg EQUS "TAKE OUT THAT BRIDGE% % I BET THAT HURT!"

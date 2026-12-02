@@ -157,19 +157,16 @@ gilbyCurrentState   = g_state
     DEX
     BPL gate
     \ text, C64 row 18 = row 2 of the bottom section
+    \ in white, with the panel's glyphs (flow.asm: txt_char)
+    LDA #&FF : STA pmask
     LDX #39
 .text
-    LDA #0 : STA src+1
-    LDA dormant_text,X
-    ASL A : ASL A : ROL src+1 : ASL A : ROL src+1 : ASL A : ROL src+1
-    CLC : ADC #LO(TEXT_FONT) : STA src
-    LDA src+1 : ADC #HI(TEXT_FONT) : STA src+1
     JSR text_cell
-    LDY #15
-.tc
-    LDA (src),Y : STA (ptr),Y
-    DEY
-    BPL tc
+    LDA ptr : STA pp : LDA ptr+1 : STA pp+1
+    TXA : PHA
+    LDA dormant_text,X
+    JSR txt_char
+    PLA : TAX
     DEX
     BPL text
     RTS
@@ -268,6 +265,7 @@ gilbyCurrentState   = g_state
 {
     LDA g_y : STA gilbyVerticalPositionUpperPlanet
     LDA joy : EOR #&FF : STA joystickInput
+    JSR PlaySoundEffects
     JSR PerformMainGameProcessing
     JSR UpdateAndAnimateAttackShips
     JSR UpdateBulletPositions
@@ -438,19 +436,12 @@ gilbyCurrentState   = g_state
 .pointsToAddToPointsEarnedByte2 EQUB 0
 .temporaryStorageForXRegister EQUB 0
 
-\ Sound: not ported yet
-.primarySoundEffectLoPtr     EQUB 0
-.primarySoundEffectHiPtr     EQUB 0
-.secondarySoundEffectLoPtr   EQUB 0
-.secondarySoundEffectHiPtr   EQUB 0
-.repetitionsForPrimarySoundEffect   EQUB 0
-.repetitionsForSecondarySoundEffect EQUB 0
-newPlanetSound = 0
-bulletSoundEffect = 0
-airborneBulletSoundEffect = 0
-shipCollidedWithGilbySound = 0
-transferToLowerPlanetSoundEffect = 0
-transferToUpperPlanetSoundEffect = 0
+\ The sound effects playing (sound.asm): primary and secondary, in the
+\ C64's order
+.primarySoundEffectLoPtr     EQUB LO(setVolumeToMax)
+.primarySoundEffectHiPtr     EQUB HI(setVolumeToMax)
+.secondarySoundEffectLoPtr   EQUB LO(setVolumeToMax)
+.secondarySoundEffectHiPtr   EQUB HI(setVolumeToMax)
 
 
 \ Level progress (the level number goes in levelDigitsTop/Bottom, as
@@ -2954,6 +2945,8 @@ attackShipsMSBXPosOffsetArray = P%-&01
     EQUB &00, &0A, &14, &1E, &28, &32, &3C, &46
     EQUB &50
 
+
+INCLUDE "bbc/src/sound.asm"
 
 \ Cursor off; planet 1 palette: C64 brown -> red, light blue -> blue,
 \ light green char colour (green in multicolour mode) -> green.

@@ -59,6 +59,13 @@ const s = new MachineSession("Master");
 await s.initialise();
 await s.bootDisc("file:" + path.resolve(buildDir, "iridis.ssd"));
 const cpu = s._machine.processor;
+// SNDLOG=1: print each frame's sound chip writes (after the game starts)
+const sndLog = [];
+if (process.env.SNDLOG) {
+    const chip = s._soundChip;
+    const orig = chip.poke.bind(chip);
+    chip.poke = (v) => { sndLog.push(v); return orig(v); };
+}
 const now = () => cpu.cycleSeconds * 2000000 + cpu.currentCycles;
 
 let inGame = false;
@@ -150,6 +157,24 @@ for (let f = 0; f < FRAMES; f++) {
         held = step[1];
     }
     await s.runFrames(1);
+    if (process.env.SNDLOG && sndLog.length) {
+        // the chip's state after this frame's writes, when it changed
+        const att = [15, 15, 15, 15], per = [0, 0, 0, 0];
+        let latch = 0;
+        for (const v of sndLog) {
+            if (v & 0x80) latch = v & 0x70;
+            const ch = (latch >> 5) & 3;
+            if (latch & 0x10) att[ch] = v & 15;
+            else if (ch === 3) per[3] = v & 7;
+            else if (v & 0x80) per[ch] = (per[ch] & ~15) | (v & 15);
+            else per[ch] = (per[ch] & 15) | ((v & 63) << 4);
+        }
+        sndLog.length = 0;
+        const line = [0, 1, 2].map((c) => (att[c] === 15 ? "  -  " : `${per[c]}/${att[c]}`.padStart(7))).join(" ") +
+            (att[3] === 15 ? "" : `  noise ${per[3]}/${att[3]}`);
+        if (line !== globalThis.lastSnd) console.log(`snd ${String(f).padStart(5)}: ${line}`);
+        globalThis.lastSnd = line;
+    }
 }
 for (const k of held) s.keyUp(k);
 

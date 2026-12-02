@@ -48,9 +48,6 @@ bytes back. On entry to either:
 C64 multicolour sprite bit pairs map to MODE 2 logical colours:
   00 transparent, 01 -> 4 ($D025), 11 -> 5 ($D026), 10 -> the sprite's own.
 
-Text: TEXT_FONT holds C64 characters 0-47 (@, letters, punctuation;
-charset.asm, hi-res) as MODE 1 characters in white, 16 bytes each in
-screen order (left byte column's 8 lines, then the right's).
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -134,7 +131,7 @@ def wave_groups(path):
 # Bank 4 holds the planet, then this table from &9800 and the wave code
 # (bbc/src/waves.asm, from WAVES_ORG); routines fill banks 5-7 first, then
 # the top of bank 4 from SPRITE4_ORG.
-WAVES_ORG = 0xA100
+WAVES_ORG = 0x9E00
 SPRITE4_ORG = 0xC000     # end of the wave code; no sprites in bank 4 now
 BANKS = [(5, 0x8000, 0xC000, 'SPRITE5'), (6, 0x8000, 0xC000, 'SPRITE6'),
          (7, 0x9800, 0xC000, 'SPRITE7')]   # PLANET1 is at &8000 in bank 7
@@ -256,18 +253,6 @@ def routine(label, lines, save, compact=False):
     code.append('    RTS')
     rest.append('    RTS')
     return code + rest
-
-def font_char(mem, ch):
-    """C64 hi-res character ch (charset.asm, from $2000) as a 16-byte
-    MODE 1 character in white (colour 3): the bottom rows are shown in
-    MODE 1 (split.asm), which has the C64's 8 pixels per character."""
-    rows = [mem[ch * 8 + line] for line in range(8)]
-    out = []
-    for col in (0, 1):
-        for bits in rows:
-            nib = (bits >> (4 - 4 * col)) & 15
-            out.append(nib << 4 | nib)
-    return out
 
 # Generic (data-driven) images: drawn by gdraw / grest in main RAM
 # (objects.asm) from per-byte tables, about 2.3 times slower than compiled
@@ -427,9 +412,6 @@ def main():
     own = [mode2_bits(8 + C64_TO_BBC[C64_ATTACK_COLOURS[c]], False) if c < len(C64_ATTACK_COLOURS) else 0
            for c in range(32)]
     out += ['.enemy_own', '    EQUB ' + ', '.join('&%02X' % v for v in own)]
-    out += ['.text_font']
-    for ch in range(48):
-        out += ['    EQUB ' + ', '.join('&%02X' % b for b in font_char(mem, ch))]
     out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', 'ASSERT spr_end <= &%04X' % WAVES_ORG, '']
     boot = ['*SRLOAD PLANET1 8000 7 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG,
             '*SRLOAD GAME 8340 4 Q']
@@ -450,7 +432,6 @@ def main():
         defs.append('%s = &%04X' % (name, base + i * N))
     defs.append('ENEMY_LUT = &%04X' % (base + 7 * N))
     defs.append('ENEMY_OWN = &%04X' % (base + 7 * N + 256))
-    defs.append('TEXT_FONT = &%04X' % (base + 7 * N + 256 + 32))
     defs.append('GEN_BLOCK = %d' % GEN_BLOCK)
     defs += ['own_l = &%02X' % ZP_OWN, 'own_r = &%02X' % (ZP_OWN + 1), 'own_lr = &%02X' % (ZP_OWN + 2)]
     defs += ['BOX_OFFSET = %d' % BOX_OFFSET, 'WAVES_ORG = &%04X' % WAVES_ORG, 'SPRITE4_ORG = &%04X' % SPRITE4_ORG, '']

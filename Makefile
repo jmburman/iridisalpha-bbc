@@ -20,7 +20,11 @@ build/panel_data.asm: tools/make_panel.py tools/c64mem.py c64/src/graphics/chars
 	mkdir -p build
 	$(PYTHON) -I tools/make_panel.py $@
 
-$(SSD): bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt build/panel_data.asm
+build/sound_data.asm: tools/make_sound.py c64/src/iridisalpha.asm
+	mkdir -p build
+	$(PYTHON) -I tools/make_sound.py c64/src/iridisalpha.asm $@
+
+$(SSD): bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt build/panel_data.asm build/sound_data.asm
 	mkdir -p build
 	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
 
