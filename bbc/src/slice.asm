@@ -10,10 +10,12 @@
 \ (full redraw) therefore happens out of sight. Normally there are none:
 \ see the twin rings in split_defs.asm.
 \
-\ Keys: Z = fly left, X = fly right. Speed builds up while held.
+\ Keys: Z = fly left, X = fly right (speed builds up while held),
+\ : = up, / = down.
 \
-\ Needs PLANET1 (tools/make_planet.py) loaded into sideways RAM bank 4
-\ at &8000; !BOOT does *SRLOAD PLANET1 8000 4.
+\ Needs PLANET1 (tools/make_planet.py) at &8000 and SPRITES
+\ (tools/make_sprites.py) at &9800 in sideways RAM bank 4; !BOOT loads
+\ both with *SRLOAD.
 
 OSWRCH  = &FFEE
 OSBYTE  = &FFF4
@@ -53,6 +55,13 @@ back    = &88           \ hidden buffer: 0 = main RAM, 1 = shadow RAM
 dist    = &89           \ 2: steps the hidden buffer is behind
 ptr2    = &8B           \ 2: twin of ptr
 twin_hi = &8D           \ page where the current ring's second half starts
+sp_lines = &90          \ 2: line_lo + y, for the sprite routines
+sp_lineh = &92          \ 2: line_hi + y
+sp_x    = &94           \ 2: sprite x byte column * 8
+sp_vec  = &96           \ 2: sprite routine address
+moved   = &98           \ signed: byte columns the world moved this frame
+slot    = &99
+ebase   = &9A
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
@@ -76,6 +85,8 @@ GUARD &3000
     CLI
 
     LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
+    LDA #HI(line_lo) : STA sp_lines+1
+    LDA #HI(line_hi) : STA sp_lineh+1
 
     \ Build both buffers: shadow first (MODE 2 only cleared main RAM)
     LDA #1 : STA back
@@ -96,12 +107,17 @@ GUARD &3000
 .main_loop
     JSR read_keys
     JSR move_world
+    JSR update_objects
     JSR sync_back
+    JSR erase_objects
+    JSR plot_stars
+    JSR draw_objects
     LDA #19 : JSR OSBYTE        \ wait for vsync
     JSR flip
     JMP main_loop
 
 INCLUDE "bbc/src/split.asm"
+INCLUDE "bbc/src/objects.asm"
 
 \ ---------------------------------------------------------------
 \ Controls
@@ -267,6 +283,7 @@ INCLUDE "bbc/src/split.asm"
 \ column per 16 units
 .move_world
 {
+    LDA #0 : STA moved
     CLC
     LDA frac
     ADC speed
@@ -277,6 +294,7 @@ INCLUDE "bbc/src/split.asm"
     CMP #16
     BCC done
     SEC : SBC #16 : STA frac
+    INC moved
     INC gwx : BNE nc : INC gwx+1
 .nc
     LDA gwx+1 : CMP #HI(PLANET_BYTES) : BNE again
@@ -287,6 +305,7 @@ INCLUDE "bbc/src/split.asm"
     CMP #LO(-15)
     BCS done                    \ -15..-1: not a full step yet
     CLC : ADC #16 : STA frac
+    DEC moved
     LDA gwx : ORA gwx+1 : BNE dec_ok
     LDA #LO(PLANET_BYTES) : STA gwx
     LDA #HI(PLANET_BYTES) : STA gwx+1
@@ -671,29 +690,14 @@ ENDMACRO
 }
 
 \ ---------------------------------------------------------------
-\ Static parts: a few stars in TOP and MID, placeholder panel stripes
+\ Static parts: placeholder panel stripes
 
 .draw_static
 {
-    LDA #LO(TOP_ADDR) : STA ptr
-    LDA #HI(TOP_ADDR) : STA ptr+1
-    LDX #72
-.stars
-    TXA : AND #3 : TAY
-    LDA star_colours,Y
-    LDY #0
-    STA (ptr),Y
-    CLC
-    LDA ptr : ADC #53 : STA ptr
-    BCC nc1
-    INC ptr+1
-.nc1
-    DEX
-    BNE stars
-
-    LDA #LO(BOTTOM_ADDR) : STA ptr
-    LDA #HI(BOTTOM_ADDR) : STA ptr+1
-    LDA #BOTTOM_ROWS : STA rowc
+    \ placeholder panel: the last two rows of BOTTOM (rows 22-23)
+    LDA #LO(BOTTOM_ADDR + 6 * ROW_BYTES) : STA ptr
+    LDA #HI(BOTTOM_ADDR + 6 * ROW_BYTES) : STA ptr+1
+    LDA #2 : STA rowc
 .prow
     LDA #80 : STA col
 .pcell
@@ -716,24 +720,22 @@ ENDMACRO
     RTS
 }
 
-.star_colours
-    PIX 7, 0 : PIX 0, 6 : PIX 5, 0 : PIX 0, 7
 .panel_colours
-    PIX 4, 4 : PIX 0, 0 : PIX 6, 6 : PIX 0, 0 : PIX 5, 5
-    PIX 0, 0 : PIX 6, 6 : PIX 0, 0 : PIX 4, 4
+    PIX 5, 5 : PIX 4, 4
 
 \ Cursor off; planet 1 palette: C64 brown -> red, light blue -> blue,
 \ light green char colour (green in multicolour mode) -> green.
-\ Logical 4-7 are left for sprites and the panel.
+\ Sprites: 4 = red ($D025), 5 = white ($D026), 6 = Gilby (yellow for
+\ now), 7 = saucers (cyan for now).
 .vdu_init
     EQUB 23,1,0,0,0,0,0,0,0,0
     EQUB 19,1,1,0,0,0
     EQUB 19,2,4,0,0,0
     EQUB 19,3,2,0,0,0
-    EQUB 19,4,4,0,0,0
-    EQUB 19,5,5,0,0,0
-    EQUB 19,6,6,0,0,0
-    EQUB 19,7,7,0,0,0
+    EQUB 19,4,1,0,0,0
+    EQUB 19,5,7,0,0,0
+    EQUB 19,6,3,0,0,0
+    EQUB 19,7,6,0,0,0
 .vdu_init_end
 
 .end
