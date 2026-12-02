@@ -18,13 +18,16 @@ Needs [BeebAsm](https://github.com/stardot/beebasm) on your PATH (or `make BEEBA
 
     make
 
-This writes `build/iridis.ssd`. The disc boots `SCROLL` (split-screen scrolling test); `*RUN BENCH` runs the
-sprite/planet benchmarks and `*RUN IRIDIS` the first test screen. In BeebEm, choose the Master 128 model, load the disc into drive 0 and press
-SHIFT+BREAK (or let BeebEm autoboot it).
+This writes `build/iridis.ssd`. In BeebEm, choose the Master 128 model, load the disc into drive 0 and press
+SHIFT+BREAK (or let BeebEm autoboot it). The title picture shows while the game loads; press RETURN on the title
+screen to play.
+
+Keys: Z and X move left and right, `:` or `,` (or `@`) up, `/` down, RETURN fires (hold it over land to land).
 
 ## Status
 
 1. Repo and build setup: done.
 2. Feasibility study: done, verdict go. See `docs/feasibility-report.md`.
-3. Vertical slice: not started.
-4. Full port: not started.
+3. Vertical slice: done. See `docs/step3-slice.md`.
+4. Full port, in steps: planet 1 is playable from title screen to game over, with the panel, sound, lives and attract
+   mode. Warping to the other planets is not done yet. See `docs/step4-progress.md` and `docs/steps5-9.md`.

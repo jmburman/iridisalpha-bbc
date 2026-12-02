@@ -1,0 +1,74 @@
+# Steps 5 to 9: from slice to a playable game
+
+Status 2026-12-02. Disc: `iridis-step9.ssd` (branch `claude/project-thread-svw3ps`).
+
+The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
+its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
+three Gilbies, the full control panel, energy, score and sound. Losing a Gilby shows the C64's "you blew that one"
+screen, and losing the last one shows the final score and goes back to the title, which keeps it as "last Gilby hit".
+
+## What each step added
+
+| Step | What | Where |
+|---|---|---|
+| 5 | Every planet 1 ship, through a data-driven sprite plotter | `objects.asm`, `tools/make_sprites.py` |
+| 6a | A 25-row screen like the C64's, with room for the panel | `split.asm`, `split_defs.asm` |
+| 6 | The control panel, energy bars, core, score, level numbers | `panel.asm`, `tools/make_panel.py` |
+| 8a | Gilby's death, explosion and background flash, lives, the restart and game over screens | `panel.asm`, `flow.asm` |
+| 7 | Sound effects | `sound.asm`, `sn.asm`, `tools/make_sound.py` |
+| 9 | Title screen and music, loading screen, attract mode | `title.asm`, `title_music.asm`, `tools/make_title.py` |
+
+## How faithful it is
+
+Ported line for line from the C64 source, with the C64's labels: GilbyDied, ProcessGilbyExplosion, PlayerKilled's
+messages, DisplayGameOver's final score (the two planets' scores added, as AnimateFinalScoreTally does), the whole
+sound effect player and its records, the procedural title music, and GenerateJoystickInputForAttractMode.
+
+Changed for the BBC:
+
+- **Sound.** The C64 player writes SID registers. Here it writes the same values into `soundEffectBuffer` (which the
+  C64 keeps too), and `sn_update` plays them on the SN76489 every frame: each SID voice on a tone channel at the same
+  pitch, on while its gate is on, at the master volume. SID envelopes and filters are not modelled. The game's effects
+  mostly use long decays with instant releases, so a gate is close to an on/off switch, and the fades (PLAY_LOOP on
+  the volume register) still fade. Noise voices use the noise channel. The title music plays straight onto the chip at
+  exact pitches (tools/make_title.py works them out from the C64's note table).
+- **Between lives.** The C64 clears the play area and prints over it with the panel still showing. Here the split
+  screen stops and the messages appear on a MODE 1 screen in the C64 font, without the panel, then the next life
+  rebuilds the screen.
+- **Title screen.** It's a MODE 1 picture built from the C64's own graphics (the stripe character, the big IRIDIS
+  letters and the ALPHA sprite), so it has four colours: the letters and the stripes each cycle through the C64's
+  title colours, but all stripes share one colour instead of seven. The jumping Gilbies and the stars aren't there.
+  The text lines name the BBC keys, and "SPACE EASY/HARD", F1 pause and Q quit are left out because they aren't
+  ported.
+- **Attract mode** uses planet 1 at level 1 with both planets awake. The C64 also picks random planets and levels.
+
+## What is still missing
+
+- **Warping and the other four planets** (the old plan's step 8b). This is the big one, and it is a memory problem
+  before it is a code problem. Planet 1 alone fills the machine: its surface takes 6K of bank 7, its ships' sprite
+  routines fill banks 5, 6 and the rest of 7 (under 300 bytes free across the three), the wave code and data fill
+  bank 4, and main RAM has 39 bytes free. Each other planet needs its own surface, ship sprites and wave records,
+  about 40K. The likely design is to load a planet's files from disc at each warp, while the screen shows the
+  C64's warp sequence, which takes roughly 10 seconds on a real DFS and is far slower than the C64. A second option
+  is to make the sprite routines smaller (fewer pre-shifted copies, slower drawing), which would cost frame time.
+  Either way it needs a decision before work starts.
+- The bonus phase, the progress display screen, pause modes (Made in France, DNA), easy/hard, quitting with Q.
+- The level entry sequence (the planet surface appearing byte by byte).
+
+## Memory now
+
+| Where | Free |
+|---|---|
+| Main RAM (&1A00-&2FFF) | 39 bytes |
+| Bank 4 GAME (&8340-&97FF) | about 140 bytes |
+| Bank 4 WAVES (&9E00-&BFFF) | about 160 bytes |
+| Banks 5, 6, 7 (sprites) | 64, 12 and 182 bytes |
+
+Space was found for steps 7 and 9 by drawing the dormant planet's text with the panel's glyphs (768 bytes of
+pre-expanded font gone) and by working out panel cell addresses instead of tabling them (480 bytes).
+
+## Testing
+
+`tools/profile.mjs` now presses RETURN at the title screen to start a game, and takes `SNDLOG=1` to print the sound
+chip's state each frame. With the scripted run, the average frame is 12.7ms and 23 frames in 1,250 go over 20ms;
+the game catches up on the next frame, so its speed stays the C64's.
