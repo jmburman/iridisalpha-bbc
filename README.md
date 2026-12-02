@@ -18,12 +18,13 @@ Needs [BeebAsm](https://github.com/stardot/beebasm) on your PATH (or `make BEEBA
 
     make
 
-This writes `build/iridis.ssd`. In BeebEm, choose the Master 128 model, load the disc into drive 0 and press
+This writes `build/iridis.ssd`. The disc boots `SCROLL` (split-screen scrolling test); `*RUN BENCH` runs the
+sprite/planet benchmarks and `*RUN IRIDIS` the first test screen. In BeebEm, choose the Master 128 model, load the disc into drive 0 and press
 SHIFT+BREAK (or let BeebEm autoboot it).
 
 ## Status
 
-1. Repo and build setup: test screen only.
-2. Feasibility study: not started.
+1. Repo and build setup: done.
+2. Feasibility study: done, verdict go. See `docs/feasibility-report.md`.
 3. Vertical slice: not started.
 4. Full port: not started.
