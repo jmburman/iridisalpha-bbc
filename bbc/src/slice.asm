@@ -25,7 +25,8 @@ ROMSEL_COPY = &F4
 INCLUDE "bbc/src/split_defs.asm"
 INCLUDE "build/sprite_defs.asm"
 
-DATA_BANK = 4
+DATA_BANK = 4           \ paged in normally: wave code and tables
+PLANET_BANK = 7         \ the planet's tiles and map, paged in to draw the bands
 TILES_UP  = &8000       \ 64 tiles x 16 bytes
 TILES_LO  = &8400       \ same, flipped vertically
 MAP       = &8800       \ 4 layers x &400 char codes (0-63)
@@ -78,6 +79,10 @@ INCLUDE "bbc/src/line_tables.asm"
 .start
     LDA #22 : JSR OSWRCH
     LDA #2  : JSR OSWRCH
+    \ Page in the planet data (and vdu_init, in bank 4)
+    SEI
+    LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
+    CLI
     LDX #0
 .vdu
     LDA vdu_init,X
@@ -85,11 +90,6 @@ INCLUDE "bbc/src/line_tables.asm"
     INX
     CPX #vdu_init_end - vdu_init
     BNE vdu
-
-    \ Page in the planet data
-    SEI
-    LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
-    CLI
 
     LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
     JSR init_tables
@@ -135,7 +135,9 @@ INCLUDE "bbc/src/line_tables.asm"
     JSR map_wave_sprites
     JSR select_tables
     JSR erase_objects           \ before scrolling: Gilby restores band bytes
+    JSR planet_in
     JSR sync_back
+    JSR planet_out
     JSR wake_lower              \ waves.asm: the lower planet woke up
     JSR update_band_lines
     JSR draw_objects
@@ -195,10 +197,11 @@ INCLUDE "bbc/src/gilby.asm"
 \ Draw the whole hidden buffer at world position 0
 .init_buffer
 {
-    JSR draw_static
-    JSR plot_stars
+    JSR plot_stars              \ waves.asm, bank 4
     LDA #0 : STA wx : STA wx+1
+    JSR planet_in
     JSR full_redraw
+    JSR planet_out
     JMP save_state
 }
 
@@ -525,7 +528,9 @@ MAX_STEPS = 3
     STA up_ofs : STA up_ofs+1 : STA lo_ofs : STA lo_ofs+1
     JSR redraw_upper
     BIT lo_dorm : BPL redraw_lower
-    JMP draw_dormant            \ waves.asm
+    JSR planet_out              \ draw_dormant is in bank 4 (waves.asm)
+    JSR draw_dormant
+    JMP planet_in
 
 \ Full band redraws (start-up, or after a big jump). These copy whole 16-byte characters
 \ where they can, which is about twice as fast as column by column.
@@ -751,62 +756,33 @@ ENDMACRO
     RTS
 }
 
-\ ---------------------------------------------------------------
-\ Static parts: placeholder panel stripes
-
-.draw_static
-{
-    \ placeholder panel: the last two rows of BOTTOM (rows 22-23)
-    LDA #LO(BOTTOM_ADDR + 6 * ROW_BYTES) : STA ptr
-    LDA #HI(BOTTOM_ADDR + 6 * ROW_BYTES) : STA ptr+1
-    LDA #2 : STA rowc
-.prow
-    LDA #80 : STA col
-.pcell
-    LDX rowc
-    LDA panel_colours-1,X
-    LDY #7
-.pbyte
-    STA (ptr),Y
-    DEY
-    BNE pbyte                   \ line 0 left black: the MODE 1 switch
-                                \ can land a line late
-    CLC
-    LDA ptr : ADC #8 : STA ptr
-    BCC nc2
-    INC ptr+1
-.nc2
-    DEC col
-    BNE pcell
-    DEC rowc
-    BNE prow
+\ Page the planet's bank in and out. Code in bank 4 must not run while
+\ it is in, so routines that bank 4 calls page it back before returning.
+.planet_in
+    LDA #PLANET_BANK : STA ROMSEL_COPY : STA ROMSEL
     RTS
+.planet_out
+    LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
+    RTS
+.redraw_lower_far
+    JSR planet_in
+    JSR redraw_lower
+    JMP planet_out
+\ Copy 16 bytes from (src) in the planet's bank to (ptr)
+.copy16
+{
+    JSR planet_in
+    LDY #15
+.cp
+    LDA (src),Y : STA (ptr),Y
+    DEY
+    BPL cp
+    JMP planet_out
 }
 
 .last_frames EQUB 0
 .catch_up EQUB 0
 .pass_ticks EQUB 1
-
-.panel_colours                  \ MODE 1 (split.asm): white, red
-    EQUB &FF, &0F
-
-\ Cursor off; planet 1 palette: C64 brown -> red, light blue -> blue,
-\ light green char colour (green in multicolour mode) -> green.
-\ Sprites: 4 = red ($D025), 5 = white ($D026), 6 = Gilby (yellow for
-\ now), 7 = saucers (cyan for now).
-.vdu_init
-    EQUB 23,1,0,0,0,0,0,0,0,0
-    EQUB 19,1,1,0,0,0
-    EQUB 19,2,4,0,0,0
-    EQUB 19,3,2,0,0,0
-    EQUB 19,4,1,0,0,0
-    EQUB 19,5,7,0,0,0
-    EQUB 19,6,3,0,0,0
-    EQUB 19,7,6,0,0,0
-    FOR p, 0, 7                 \ 8-15: steady colours 0-7 for the attack
-        EQUB 19, 8 + p, p, 0, 0, 0  \ ships (see tools/make_sprites.py)
-    NEXT
-.vdu_init_end
 
 .end
 SAVE "SLICE", &1A00, end, start

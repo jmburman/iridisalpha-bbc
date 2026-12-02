@@ -5,16 +5,21 @@
 \   section  rows (char)  what                 scrolls
 \   TOP      0-5   (6)    sky                  no
 \   UPPER    6-9   (4)    upper planet         yes
-\   MID      10-11 (2)    gap                  no
+\   MID      10-11 (2)    gap: blank           no
+\                         (R6 = 1: row 0 shows
+\                         BLANK_ADDR, row 1 is
+\                         off)
 \   LOWER    12-15 (4)    lower planet         yes
-\   BOTTOM   16-38 (23)   rows 16-23 shown,    no
-\                         then blank + vsync
+\   BOTTOM   16-38 (23)   rows 16-24 shown     no
+\                         (lower sky 16-20,
+\                         panel 21-24), then
+\                         blank + vsync
 \
 \ Each band is a ring of 640 byte columns (two band-lengths, 5120 bytes):
 \ every column is drawn twice, 2560 bytes apart, so when the scroll offset
-\ reaches 320 it can jump back to 0 with nothing to redraw. That needs one
-\ screen row more than 25 rows would leave, so BOTTOM shows 8 rows (24
-\ rows in all) for now.
+\ reaches 320 it can jump back to 0 with nothing to redraw. The gap
+\ between the planets is blank on the C64, so MID shows nothing and needs
+\ no memory; that leaves room for all 25 of the C64's rows.
 \
 \ The program sets split_upper / split_lower (CRTC start address / 8)
 \ through set_split_upper / set_split_lower.
@@ -43,12 +48,14 @@ ROW_BYTES = 640
 ROW_US    = 512         \ 8 scanlines x 64us
 
 TOP_ADDR    = &3000                     \ 6 rows
-MID_ADDR    = TOP_ADDR + 6 * ROW_BYTES  \ 2 rows (&3F00)
-BOTTOM_ADDR = MID_ADDR + 2 * ROW_BYTES  \ &4400
-BOTTOM_ROWS = 8                         \ rows of BOTTOM shown
+BOTTOM_ADDR = TOP_ADDR + 6 * ROW_BYTES  \ &3F00
+BOTTOM_ROWS = 9                         \ rows of BOTTOM shown
+PANEL_ADDR  = BOTTOM_ADDR + 5 * ROW_BYTES   \ rows 21-24: the control panel
 BAND_BYTES  = 4 * ROW_BYTES             \ 2560
 RING_STEPS  = BAND_BYTES DIV 8          \ 320 scroll steps round a ring
-UPPER_BASE  = BOTTOM_ADDR + BOTTOM_ROWS * ROW_BYTES   \ &5800
+BLANK_ADDR  = BOTTOM_ADDR + BOTTOM_ROWS * ROW_BYTES   \ &5580: a row kept zero
+UPPER_BASE  = &5800
+ASSERT BLANK_ADDR + ROW_BYTES <= UPPER_BASE
 UPPER_TWIN  = UPPER_BASE + BAND_BYTES                 \ &6200
 LOWER_BASE  = UPPER_TWIN + BAND_BYTES                 \ &6C00
 LOWER_TWIN  = LOWER_BASE + BAND_BYTES                 \ &7600, ends at &8000

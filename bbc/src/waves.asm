@@ -90,20 +90,16 @@ gilbyCurrentState   = g_state
     SEI
     LDA m1_lo,X : STA split_m1
     LDA m1_hi,X : STA split_m1+1
-    LDA m2_lo,X : STA split_m2
-    LDA m2_hi,X : STA split_m2+1
+    LDA ev0,X : STA split_ev0
     CLI
     RTS
 .speed_limits
     EQUB &18, &0C, &E6, &F4
-    \ active: MODE 1 from row 22; dormant: from row 18. Delays count from
-    \ the bottom section's start (row 16); the interrupts land about three
-    \ lines late and the palette takes two more, so start six lines early.
-    \ Back to MODE 2 at row 25 or so, after the display ends.
-.m1_lo EQUB LO(6 * ROW_US - 448), LO(2 * ROW_US - 384)
-.m1_hi EQUB HI(6 * ROW_US - 448), HI(2 * ROW_US - 384)
-.m2_lo EQUB LO(4 * ROW_US), LO(8 * ROW_US)
-.m2_hi EQUB HI(4 * ROW_US), HI(8 * ROW_US)
+    \ active: the panel's changes from row 21; dormant: from row 18 (the
+    \ text). Delays count from the bottom section's start (row 16).
+.m1_lo EQUB LO(5 * ROW_US - EV_FIRST), LO(2 * ROW_US - EV_FIRST)
+.m1_hi EQUB HI(5 * ROW_US - EV_FIRST), HI(2 * ROW_US - EV_FIRST)
+.ev0   EQUB 1, 0
 }
 .gilbySpeedLimit EQUB &18, &E6
 
@@ -119,7 +115,7 @@ gilbyCurrentState   = g_state
     LDA #0 : STA lo_wake,X
     JSR clear_text_row
     LDA #&FF : STA twin_on
-    JSR redraw_lower
+    JSR redraw_lower_far
 .done
     RTS
 }
@@ -221,12 +217,7 @@ gilbyCurrentState   = g_state
     ASL A : ASL A : ROL src+1 : ASL A : ROL src+1 : ASL A : ROL src+1
     CLC : ADC #LO(TILES_UP) : STA src
     LDA src+1 : ADC #HI(TILES_UP) : STA src+1
-    LDY #15
-.cp
-    LDA (src),Y : STA (ptr),Y
-    DEY
-    BPL cp
-    RTS
+    JMP copy16                  \ the tiles are in the planet's bank
 .row_lo
     FOR r, 0, 3 : EQUB LO(LOWER_BASE + r * ROW_BYTES) : NEXT
 .row_hi
@@ -2957,6 +2948,25 @@ attackShipsMSBXPosOffsetArray = P%-&01
 .amountToDecreaseEnergyByOffsetArray
     EQUB &00, &0A, &14, &1E, &28, &32, &3C, &46
     EQUB &50
+
+
+\ Cursor off; planet 1 palette: C64 brown -> red, light blue -> blue,
+\ light green char colour (green in multicolour mode) -> green.
+\ Sprites: 4 = red ($D025), 5 = white ($D026), 6 = Gilby (yellow for
+\ now), 7 = saucers (cyan for now).
+.vdu_init
+    EQUB 23,1,0,0,0,0,0,0,0,0
+    EQUB 19,1,1,0,0,0
+    EQUB 19,2,4,0,0,0
+    EQUB 19,3,2,0,0,0
+    EQUB 19,4,1,0,0,0
+    EQUB 19,5,7,0,0,0
+    EQUB 19,6,3,0,0,0
+    EQUB 19,7,6,0,0,0
+    FOR p, 0, 7                 \ 8-15: steady colours 0-7 for the attack
+        EQUB 19, 8 + p, p, 0, 0, 0  \ ships (see tools/make_sprites.py)
+    NEXT
+.vdu_init_end
 
 
 .waves_end

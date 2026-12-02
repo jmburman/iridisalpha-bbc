@@ -45,39 +45,35 @@
 {
     LDA UVIA_IFR
     AND #&40
-    BNE timer
+    BEQ not_timer
+    JMP timer
+.not_timer
     LDA UVIA_IFR
     AND #&20
     BNE ula
     JMP (split_old_irq1v)
-\ T2 (started as the bottom section begins): switch the ULA to MODE 1
-\ for the rows from split_m1 down (sharp text, like the C64's hi-res
-\ characters), then back to MODE 2 once the display has ended.
+\ T2 (started as the bottom section begins): steps through a list of
+\ palette and ULA mode changes down the bottom rows. The control panel
+\ is MODE 1 for its text rows (sharp, like the C64's hi-res characters)
+\ and MODE 2 for its two coloured bar rows; the dormant lower planet's
+\ text is MODE 1 too. Each change rewrites all 16 palette entries (64us,
+\ about one scanline, done on the last line of the row before), then
+\ the mode. The last change puts the game's MODE 2 back for the next
+\ frame.
 .ula
-    TXA : PHA
+    TXA : PHA : TYA : PHA
     LDA UVIA_T2CL               \ clears the interrupt
-    LDA ula_phase : EOR #1 : STA ula_phase
-    BEQ to_mode2
-    \ palette first: on the blank line before, MODE 2 only shows entry 0
-    \ (black in both), but MODE 1 would show stale entries as dots
-    LDX #15
-.p1
-    LDA pal_mode1,X : STA ULA_PAL
-    DEX
-    BPL p1
-    LDA #ULA_MODE1 : STA ULA_CTRL
-    LDA split_m2 : STA UVIA_T2CL
-    LDA split_m2+1 : STA UVIA_T2CH
-    BNE out                     \ always (delays are over 255)
-.to_mode2
-    LDA #ULA_MODE2 : STA ULA_CTRL
-    LDX #15
-.p2
-    LDA pal_mode2,X : STA ULA_PAL
-    DEX
-    BPL p2
-.out
-    PLA : TAX
+    LDX ula_ev
+    LDY ev_pal,X
+    FOR i, 0, 15
+        LDA pal_sets + i,Y : STA ULA_PAL
+    NEXT
+    LDA ev_ctrl,X : STA ULA_CTRL
+    LDA ev_dhi,X : BEQ last
+    LDY ev_dlo,X : STY UVIA_T2CL : STA UVIA_T2CH
+    INX : STX ula_ev
+.last
+    PLA : TAY : PLA : TAX
     LDA IRQ_A
     RTI
 .timer
@@ -99,6 +95,7 @@
     CPX #4                      \ the bottom section is starting
     BNE not_bottom
     INC split_frames            \ once a frame: the game's clock
+    LDA split_ev0 : STA ula_ev
     LDA split_m1 : STA UVIA_T2CL
     LDA split_m1+1 : STA UVIA_T2CH
 .not_bottom
@@ -115,25 +112,39 @@
 
 .split_step EQUB 0
 .split_frames EQUB 0
-.ula_phase EQUB 0
+.ula_ev EQUB 0
 \ Palettes: physical colour EOR 7, with the entry number on top
-\ MODE 2: as vdu_init sets them. MODE 1: black, red, yellow, white (in
-\ four-colour modes each colour is four palette entries).
-.pal_mode2
+\ GAME: MODE 2 as vdu_init sets it. PANEL1: MODE 1 black, red, yellow,
+\ white (four-colour modes use four entries per colour). PANEL2: MODE 2
+\ with the same entries for red, yellow and white, plus green (1), cyan
+\ (3), blue (4) and magenta (5) for the bars (tools/make_panel.py).
+.pal_sets
+PAL_GAME = 0
     EQUB &07, &16, &23, &35, &46, &50, &64, &71, &87, &96, &A5, &B4, &C3, &D2, &E1, &F0
-.pal_mode1
+PAL_PANEL1 = 16
     EQUB &07, &17, &26, &36, &47, &57, &66, &76, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0
-\ T2 delays: from the bottom section's start to the MODE 1 switch, and
-\ from there to the switch back (set by waves.asm: set_bottom_mode)
-.split_m1 EQUW 2 * ROW_US - 384
-.split_m2 EQUW 8 * ROW_US
+PAL_PANEL2 = 32
+    EQUB &07, &15, &26, &31, &43, &52, &66, &76, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0
+\ The changes, in order. Delay: to the next change (0: the last). The
+\ dormant planet's list starts at 0 (its text at row 18); the awake one
+\ at 1. EV_ADJ: from a change's interrupt to its T2 restart.
+EV_ADJ = 119
+.ev_pal  EQUB PAL_PANEL1, PAL_PANEL1, PAL_PANEL2, PAL_PANEL1, PAL_GAME
+.ev_ctrl EQUB ULA_MODE1,  ULA_MODE1,  ULA_MODE2,  ULA_MODE1,  ULA_MODE2
+.ev_dlo  EQUB LO(3 * ROW_US - EV_ADJ), LO(ROW_US - EV_ADJ), LO(2 * ROW_US - EV_ADJ), LO(ROW_US - EV_ADJ), 0
+.ev_dhi  EQUB HI(3 * ROW_US - EV_ADJ), HI(ROW_US - EV_ADJ), HI(2 * ROW_US - EV_ADJ), HI(ROW_US - EV_ADJ), 0
+\ From the bottom section's start to the first change, and the first
+\ change's index (set by waves.asm: set_speed_limit)
+EV_FIRST = 428                  \ measured: a line early, after the interrupts land
+.split_m1 EQUW 5 * ROW_US - EV_FIRST
+.split_ev0 EQUB 1
 .split_old_irq1v EQUW 0
 .split_r4 EQUB 5, 3, 1, 3, 22
-.split_r6 EQUB 127, 127, 127, 127, BOTTOM_ROWS
+.split_r6 EQUB 127, 127, 1, 127, BOTTOM_ROWS   \ MID: row 0 (blank memory), then off
 .split_r7 EQUB 127, 127, 127, 127, 15
 \ Start address (/8) of the section after section k
-.split_start_hi EQUB 0, HI(MID_ADDR DIV 8), 0, HI(BOTTOM_ADDR DIV 8), HI(TOP_ADDR DIV 8)
-.split_start_lo EQUB 0, LO(MID_ADDR DIV 8), 0, LO(BOTTOM_ADDR DIV 8), LO(TOP_ADDR DIV 8)
+.split_start_hi EQUB 0, HI(BLANK_ADDR DIV 8), 0, HI(BOTTOM_ADDR DIV 8), HI(TOP_ADDR DIV 8)
+.split_start_lo EQUB 0, LO(BLANK_ADDR DIV 8), 0, LO(BOTTOM_ADDR DIV 8), LO(TOP_ADDR DIV 8)
 .split_latch_lo
     EQUB LO(D_UPPER_MID - 2), LO(D_MID_LOWER - 2), LO(D_LOWER_BOTTOM - 2)
     EQUB LO(D_BOTTOM_TOP - 2), LO(D_TOP_UPPER - 2)

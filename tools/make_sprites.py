@@ -136,7 +136,7 @@ def wave_groups(path):
 WAVES_ORG = 0xA100
 SPRITE4_ORG = 0xC000     # end of the wave code; no sprites in bank 4 now
 BANKS = [(5, 0x8000, 0xC000, 'SPRITE5'), (6, 0x8000, 0xC000, 'SPRITE6'),
-         (7, 0x8000, 0xC000, 'SPRITE7')]
+         (7, 0x9800, 0xC000, 'SPRITE7')]   # PLANET1 is at &8000 in bank 7
 ENTRIES = 128
 TABLE_BYTES = 9 * ENTRIES
 OWN = -1                # pixel in the sprite's own colour, set at draw time
@@ -430,7 +430,7 @@ def main():
     for ch in range(48):
         out += ['    EQUB ' + ', '.join('&%02X' % b for b in font_char(mem, ch))]
     out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', 'ASSERT spr_end <= &%04X' % WAVES_ORG, '']
-    boot = ['*SRLOAD PLANET1 8000 4 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG]
+    boot = ['*SRLOAD PLANET1 8000 7 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG]
     for i in range(len(BANKS)):
         if not bodies[i]:
             continue
