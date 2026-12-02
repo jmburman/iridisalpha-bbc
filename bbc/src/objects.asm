@@ -1,10 +1,8 @@
-\ Sprites for the slice: the two Gilbies and six saucers, drawn by the
-\ compiled routines from tools/make_sprites.py (sideways RAM, &9800).
-\
-\ Sprites only fly in the skies for now: TOP (lines 0-47) above the upper
-\ planet and BOTTOM lines 128-175 below the lower one. Those areas are
-\ black apart from the stars, so a sprite is erased by zeroing the bytes
-\ it covered, and the stars are plotted again every frame.
+\ Sprites: the two Gilbies, and the six sprites of each planet that the
+\ wave code (waves.asm) moves: two bullets and four attack ships. They are
+\ drawn by the compiled routines from tools/make_sprites.py (sideways RAM),
+\ which save what they cover and can put it back, so sprites can go over
+\ the planets and the stars.
 \
 \ Each screen buffer remembers what it drew (er_*), because the buffer
 \ being drawn into last showed the sprites from two frames ago.
@@ -20,13 +18,13 @@ SPR_LAST  = SPR_TABLE + &300
 SPR_RLO   = SPR_TABLE + &380
 SPR_RHI   = SPR_TABLE + &400
 
-NUM_OBJ  = 8            \ 0 = Gilby, 1 = lower Gilby, 2-4 saucers, 5-7 lower saucers
+\ Slots: 0 = Gilby, 1 = lower Gilby (drawn upside down), 2-7 = the upper
+\ planet's C64 sprites 1-6 (bullets 1-2, ships 3-6), 8-13 = the lower
+\ planet's. Drawn from slot 13 down to 0, so lower slots are in front,
+\ as lower sprite numbers are on the C64.
+NUM_OBJ  = 14
+HIDDEN   = &FF          \ obj_img for nothing to draw
 MAX_X    = 160 - 14     \ widest sprite is 7 bytes when shifted
-LOW_MIRROR = 187        \ lower y = LOW_MIRROR - upper y mirrors a sprite box
-                        \ about the middle of the screen (display line
-                        \ L shows as 175 - L)
-SAUCER_TOP = 12         \ saucer y range: drawn lines 2 to 45
-SAUCER_BOTTOM = 50
 
 \ ---------------------------------------------------------------
 \ Per frame: move everything, then erase and redraw the hidden buffer
@@ -38,71 +36,22 @@ SAUCER_BOTTOM = 50
     LDA g_sprite : STA obj_img
     TAX : LDA gilby_lower,X : STA obj_img+1
     LDA g_y : SEC : SBC #58 - BOX_OFFSET : STA obj_y
+    LDA #187 : SEC : SBC obj_y : STA obj_y+1     \ mirrored box
     LDA #GILBY_X : STA obj_x
+    LDA #160 - 12 - GILBY_X : STA obj_x+1
     \ the world scrolls at Gilby's speed (C64 sign: positive = left)
     LDA #0 : SEC : SBC c_speed : STA speed
-
-    \ Saucers: own drift, minus the world's movement, bouncing up and down
-    LDX #2
-.saucer
-    LDA moved : ASL A : STA tmp         \ pixels the world moved this frame
-    SEC
-    LDA obj_x,X : SBC tmp
-    CLC : ADC obj_dx,X
-    \ wrap round the screen width; the step is at most a few pixels, so
-    \ a result of 200 or more went below 0
-    CMP #MAX_X + 1 : BCC x_ok
-    CMP #200 : BCS below
-    SEC : SBC #MAX_X + 1        \ (CMP #200 left C = 0)
-    JMP x_ok
-.below
-    CLC : ADC #MAX_X + 1
-.x_ok
-    STA obj_x,X
-    \ y bounce
-    LDA obj_y,X : CLC : ADC obj_dy,X : STA obj_y,X
-    CMP #SAUCER_TOP : BCC flip_dy
-    CMP #SAUCER_BOTTOM : BCC y_ok
-.flip_dy
-    LDA #0 : SEC : SBC obj_dy,X : STA obj_dy,X
-.y_ok
-    INX
-    CPX #5
-    BNE saucer
-
-    \ The lower sky mirrors the upper one, both ways
-    LDX #0
-    JSR mirror
-    LDX #2
-.mirrors
-    JSR mirror
-    INX
-    CPX #5
-    BNE mirrors
-    RTS
-
-\ object X+1 (or X+3 for saucers) = object X mirrored into the lower sky
-.mirror
-    TXA : BNE saucer_pair
-    LDY #1
-    BNE do_mirror
-.saucer_pair
-    TXA : CLC : ADC #3 : TAY
-    LDA #IMG_SAUCER : STA obj_img,Y
-.do_mirror
-    LDA #160 - 12 : SEC : SBC obj_x,X : STA obj_x,Y
-    LDA #LOW_MIRROR : SEC : SBC obj_y,X : STA obj_y,Y
     RTS
 }
 
-\ Remove what the hidden buffer showed last time, newest first, by
-\ running each sprite's restore routine: it puts back the bytes its draw
-\ routine saved (see tools/make_sprites.py). This must run before
-\ sync_back scrolls the buffer, while the band memory and line tables
-\ still match what was drawn.
+\ Remove what the hidden buffer showed last time, in the opposite order to
+\ drawing, by running each sprite's restore routine: it puts back the
+\ bytes its draw routine saved (see tools/make_sprites.py). This must run
+\ before sync_back scrolls the buffer, while the band memory and line
+\ tables still match what was drawn.
 .erase_objects
 {
-    LDX #NUM_OBJ - 1
+    LDX #0
 .obj
     STX slot
     TXA : CLC : ADC ebase : TAX
@@ -116,11 +65,13 @@ SAUCER_BOTTOM = 50
     LDA er_hh,X : STA sp_lineh+1
     LDA er_xl,X : STA sp_x
     LDA er_xh,X : STA sp_x+1
+    LDA er_sx,X : TAX
     JSR call_sprite
 .next
     LDX slot
-    DEX
-    BPL obj
+    INX
+    CPX #NUM_OBJ
+    BNE obj
     RTS
 }
 
@@ -152,7 +103,10 @@ SAUCER_BOTTOM = 50
     STA tlo+1
     ADC #1
     STA thi+1
-    LDA back : ASL A : ASL A : ASL A : STA ebase
+    LDA back : BEQ e0
+    LDA #NUM_OBJ
+.e0
+    STA ebase
     RTS
 }
 
@@ -183,6 +137,18 @@ SAUCER_BOTTOM = 50
 \ unrolled row routines, so every store is a plain indexed one.
 .update_band_lines
 {
+    \ nothing to do if this buffer's tables already match its offsets
+    LDX back
+    LDA up_ofs : CMP bl_up_lo,X : BNE changed
+    LDA up_ofs+1 : CMP bl_up_hi,X : BNE changed
+    LDA lo_ofs : CMP bl_lo_lo,X : BNE changed
+    LDA lo_ofs+1 : CMP bl_lo_hi,X : BNE changed
+    RTS
+.changed
+    LDA up_ofs : STA bl_up_lo,X
+    LDA up_ofs+1 : STA bl_up_hi,X
+    LDA lo_ofs : STA bl_lo_lo,X
+    LDA lo_ofs+1 : STA bl_lo_hi,X
     JSR upper_ptr
     LDX #UPPER_LINE
 .urow
@@ -224,6 +190,13 @@ SAUCER_BOTTOM = 50
     RTS
 }
 
+\ The offsets each buffer's band line tables were last built for (&FF:
+\ never built)
+.bl_up_lo EQUB &FF, &FF
+.bl_up_hi EQUB &FF, &FF
+.bl_lo_lo EQUB &FF, &FF
+.bl_lo_hi EQUB &FF, &FF
+
 \ One upper band row: lines X to X+7 start at A (low, C = 0) and ptr+1
 MACRO BAND_ROW base
     FOR k, 0, 7
@@ -264,14 +237,17 @@ ENDMACRO
 \ Draw every object into the hidden buffer and remember it there
 .draw_objects
 {
-    LDX #0
+    LDX #NUM_OBJ - 1
 .obj
     STX slot
+    LDA obj_img,X
+    CMP #HIDDEN
+    BEQ next
     JSR draw_one
+.next
     LDX slot
-    INX
-    CPX #NUM_OBJ
-    BNE obj
+    DEX
+    BPL obj
     RTS
 }
 
@@ -288,11 +264,10 @@ ENDMACRO
     ASL A : ROL sp_x+1
     ASL A : ROL sp_x+1
     STA sp_x
-    \ line table pointers. The lower planet's sprites (slots 1 and 5-7)
-    \ are drawn upside down by reading the table backwards: their sprite
-    \ row k lands on line y + 4 - k instead of y - 16 + k.
+    \ line table pointers. The lower Gilby (slot 1) is drawn upside down
+    \ by reading the table backwards: his sprite row k lands on line
+    \ y + 4 - k instead of y - 16 + k.
     LDA slot : CMP #1 : BEQ flipped
-    CMP #5 : BCS flipped
     LDA obj_y,X : CLC : ADC SPR_FIRST,Y
     STA sp_lines : STA sp_lineh
     LDA tlo+1 : STA sp_lines+1
@@ -306,7 +281,7 @@ ENDMACRO
     LDA tlo+1 : CLC : ADC #2 : STA sp_lines+1
     ADC #1 : STA sp_lineh+1
 .record
-    \ remember it for erasing this buffer next time; X = save area
+    \ remember it for erasing this buffer next time
     TXA : CLC : ADC ebase : TAX
     TYA : CLC : ADC #1 : STA er_r,X
     LDA sp_lines : STA er_ll,X
@@ -314,6 +289,20 @@ ENDMACRO
     LDA sp_lineh+1 : STA er_hh,X
     LDA sp_x : STA er_xl,X
     LDA sp_x+1 : STA er_xh,X
+    \ save area: Gilbies buffer * 2 + slot, the rest buffer * 12 + slot - 2
+    LDA slot : CMP #2 : BCS other
+    LDA back : ASL A : ORA slot
+    JMP area
+.other
+    SBC #2                      \ C = 1
+    STA tmp
+    LDA back : BEQ o0
+    LDA #12
+.o0
+    CLC : ADC tmp
+.area
+    STA er_sx,X
+    TAX
     JMP call_sprite
 }
 
@@ -327,22 +316,20 @@ ENDMACRO
     RTS
 
 \ ---------------------------------------------------------------
-\ Object state: Gilby, lower Gilby, three saucers, three lower saucers
+\ Object state, by slot (see NUM_OBJ)
+.obj_img EQUB IMG_GILBY_RIGHT, IMG_GILBY_LEFT
+         FOR i, 2, NUM_OBJ - 1 : EQUB HIDDEN : NEXT
+.obj_x   SKIP NUM_OBJ
+.obj_y   SKIP NUM_OBJ
 
-.obj_img EQUB IMG_GILBY_RIGHT, IMG_GILBY_LEFT, IMG_SAUCER, IMG_SAUCER, IMG_SAUCER
-         EQUB IMG_SAUCER, IMG_SAUCER, IMG_SAUCER
-.obj_x   EQUB 67, 81, 20, 70, 120, 0, 0, 0
-.obj_y   EQUB 0, 0, 16, 30, 44, 0, 0, 0
-.obj_dx  EQUB 0, 0, 1, LO(-1), 2, 0, 0, 0
-.obj_dy  EQUB 0, 0, 1, LO(-1), 1, 0, 0, 0
-
-\ What each buffer drew: index = buffer * 8 + object (= save area)
-.er_r  SKIP 16          \ routine index + 1, or 0 for nothing drawn
-.er_ll SKIP 16          \ sp_lines low (= sp_lineh low)
-.er_lh SKIP 16          \ sp_lines high
-.er_hh SKIP 16          \ sp_lineh high
-.er_xl SKIP 16
-.er_xh SKIP 16
+\ What each buffer drew: index = buffer * NUM_OBJ + slot
+.er_r  SKIP 2 * NUM_OBJ     \ routine index + 1, or 0 for nothing drawn
+.er_ll SKIP 2 * NUM_OBJ     \ sp_lines low (= sp_lineh low)
+.er_lh SKIP 2 * NUM_OBJ     \ sp_lines high
+.er_hh SKIP 2 * NUM_OBJ     \ sp_lineh high
+.er_xl SKIP 2 * NUM_OBJ
+.er_xh SKIP 2 * NUM_OBJ
+.er_sx SKIP 2 * NUM_OBJ     \ save area (X for the routines)
 
 \ Template for the screen address of each display line. Band lines are
 \ filled in per buffer by update_band_lines; lines past the bottom sky

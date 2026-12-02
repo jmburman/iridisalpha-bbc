@@ -90,6 +90,7 @@ GUARD &3000
 
     LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
     JSR init_tables
+    JSR waves_init
 
     \ Build both buffers: shadow first (MODE 2 only cleared main RAM)
     LDA #1 : STA back
@@ -110,6 +111,8 @@ GUARD &3000
 .main_loop
     JSR move_world
     JSR update_objects
+    JSR waves_frame             \ the attack waves (waves.asm, bank 4)
+    JSR map_wave_sprites
     JSR select_tables
     JSR erase_objects           \ before scrolling: Gilby restores band bytes
     JSR sync_back
@@ -201,6 +204,7 @@ INCLUDE "bbc/src/gilby.asm"
     LDA dist+1 : BNE not_right
     LDA dist : BEQ done
     CMP #41 : BCS not_right
+    JSR cap_steps
 .right
     JSR step_right
     DEC dist
@@ -213,6 +217,7 @@ INCLUDE "bbc/src/gilby.asm"
     LDA #HI(PLANET_BYTES) : SBC dist+1
     BNE far
     LDA dist : CMP #41 : BCS far
+    JSR cap_steps
 .left
     JSR step_left
     DEC dist
@@ -234,6 +239,19 @@ INCLUDE "bbc/src/gilby.asm"
     LDA up_ofs+1 : STA buf_up_hi,X
     LDA lo_ofs : STA buf_lo_lo,X
     LDA lo_ofs+1 : STA buf_lo_hi,X
+    RTS
+}
+
+\ At most MAX_STEPS column steps a frame (each is about 1ms): a buffer
+\ further behind than that is shown up to a column behind and catches up
+\ next time, which it does because the most Gilby can move in two frames
+\ is less than MAX_STEPS on average.
+MAX_STEPS = 3
+.cap_steps
+{
+    LDA dist : CMP #MAX_STEPS + 1 : BCC ok
+    LDA #MAX_STEPS : STA dist
+.ok
     RTS
 }
 
@@ -746,6 +764,9 @@ ENDMACRO
     EQUB 19,5,7,0,0,0
     EQUB 19,6,3,0,0,0
     EQUB 19,7,6,0,0,0
+    FOR p, 0, 7                 \ 8-15: steady colours 0-7 for the attack
+        EQUB 19, 8 + p, p, 0, 0, 0  \ ships (see tools/make_sprites.py)
+    NEXT
 .vdu_init_end
 
 .end

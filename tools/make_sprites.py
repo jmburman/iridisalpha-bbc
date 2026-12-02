@@ -1,6 +1,6 @@
 """Turn C64 Iridis Alpha sprites into compiled MODE 2 sprite routines.
 
-Usage: python3 -I tools/make_sprites.py <out.asm> <defs.asm> <boot.txt>
+Usage: python3 -I tools/make_sprites.py <out.asm> <defs.asm> <boot.txt> [wave_data.asm]
 
 <out.asm> is BeebAsm source for the routines, in sideways RAM: bank 4 from
 &9800 (SPRITES, after the planet data), then banks 5, 6 and 7 from &8000
@@ -18,6 +18,14 @@ by image * 2 + shift, of 128 entries per row:
   SPR_TABLE + &280    sideways RAM bank the routine lives in
   SPR_TABLE + &380    restore routine low bytes
   SPR_TABLE + &400    restore routine high bytes
+
+Enemies and bullets: wave_data.asm (tools/extract_waves.py) lists the
+(C64 sprite value, colour index) pairs the attack waves can show; each pair
+gets its own image, in its own colour (logical colours 8-15 are set to the
+steady physical colours 0-7, so colour 8 + p is physical p). After the
+table, ENEMY_SLOT (32 bytes) maps a C64 colour index to a colour slot, and
+ENEMY_LUT + slot * 256 maps a C64 sprite value to an image number (&FF if
+there is none).
 
 <defs.asm> gives IMG_<name> numbers for the program. <boot.txt> is the
 !BOOT that loads the planet and every sprite file.
@@ -57,18 +65,42 @@ GILBY = [
 ]
 
 # (name, C64 sprite pointer, own logical colour, flipped vertically)
+# Gilby stays at an even x, so he needs no odd-pixel copies.
 IMAGES = []
 for name, ptr in GILBY:
     IMAGES.append(('GILBY_' + name, ptr, 6, False))
-IMAGES += [('SAUCER', 0xA0, 7, False)]
 
-BANKS = [(4, 0x9800, 0xC000, 'SPRITES'), (5, 0x8000, 0xC000, 'SPRITE5'),
-         (6, 0x8000, 0xC000, 'SPRITE6'), (7, 0x8000, 0xC000, 'SPRITE7')]
+# colorsForAttackShips (backgroundColorsForPlanets and the bytes after it)
+C64_ATTACK_COLOURS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5, 0]
+# C64 colour -> BBC physical colour
+C64_TO_BBC = [0, 7, 1, 6, 5, 2, 4, 3, 1, 1, 5, 7, 7, 2, 6, 7]
+# Gilby's bullets (C64 sprites $E7 on the ground, $EC in the air), colour index 2
+BULLETS = [(0xE7, 2), (0xEC, 2)]
+
+def wave_pairs(path):
+    for line in open(path):
+        if line.startswith('\\ ') and '/' in line and line[3:5].strip():
+            try:
+                return [tuple(int(x, 16) for x in t.split('/')) for t in line[3:].split()]
+            except ValueError:
+                pass
+    return []
+
+# Bank 4 holds the planet, then this table from &9800 and the wave code
+# (bbc/src/waves.asm, from WAVES_ORG); routines fill banks 5-7 first, then
+# the top of bank 4 from SPRITE4_ORG.
+WAVES_ORG = 0xA100
+SPRITE4_ORG = 0xB800
+BANKS = [(5, 0x8000, 0xC000, 'SPRITE5'), (6, 0x8000, 0xC000, 'SPRITE6'),
+         (7, 0x8000, 0xC000, 'SPRITE7'), (4, SPRITE4_ORG, 0xC000, 'SPRITE4')]
 ENTRIES = 128
 TABLE_BYTES = 9 * ENTRIES
-SAVE_BASE = 0x0E00
-SAVE_AREAS = 16
-MAX_SAVED = 64          # bytes one routine may change: 16 areas x 64 = &0E00-&11FF
+ENEMY_SLOTS = 4
+# Save areas, interleaved: byte n of area X is at base + stride * n + X.
+# Gilbies: 2 buffers x 2 slots at &0E00 (up to 64 bytes each, to &0EFF).
+# Everything else: 2 buffers x 12 slots at &0400 (up to 42 bytes, to &07FF).
+SAVE_GILBY = (0x0E00, 4, 64)
+SAVE_OTHER = (0x0400, 24, 42)
 BOX_OFFSET = 16
 
 def code_size(lines):
@@ -119,8 +151,9 @@ def bytes_for(rows, shift):
         out.append(line)
     return out
 
-def routine(label, lines):
+def routine(label, lines, save):
     """The draw routine (saving what it covers) and its restore routine."""
+    SAVE_BASE, SAVE_AREAS, MAX_SAVED = save
     code = ['.%s' % label]
     rest = ['.%s_r' % label]
     n = 0
@@ -148,17 +181,32 @@ def routine(label, lines):
 
 def main():
     out_asm, out_defs, out_boot = sys.argv[1:4]
+    pairs = wave_pairs(sys.argv[4]) if len(sys.argv) > 4 else []
     mem, _ = c64mem.load([os.path.join(SRC, 'charset.asm'), os.path.join(SRC, 'sprites.asm')])
     images = []
-    for name, ptr, own, flip in IMAGES:
+    all_images = [(n, p, o, f, SAVE_GILBY) for n, p, o, f in IMAGES]
+    slots = []
+    lut = {}
+    for ptr, cidx in sorted(set(pairs + BULLETS)):
+        if cidx not in slots:
+            slots.append(cidx)
+        lut[(slots.index(cidx), ptr)] = len(all_images)
+        all_images.append(('E%02X_C%02X' % (ptr, cidx), ptr, 8 + C64_TO_BBC[C64_ATTACK_COLOURS[cidx]], False, SAVE_OTHER))
+    assert len(slots) <= ENEMY_SLOTS, slots
+    saves = []
+    for name, ptr, own, flip, save in all_images:
         rows = pixels(mem, ptr, own, flip)
-        used = [i for i, r in enumerate(rows) if any(p is not None for p in r)]
+        used = [i for i, r in enumerate(rows) if any(p is not None for p in r)] or [0]
         images.append((name, used[0], used[-1], rows[used[0]:used[-1] + 1]))
-    bank_i, pc = 0, BANKS[0][1] + TABLE_BYTES
+        saves.append(save)
+    bank_i, pc = 0, BANKS[0][1]
     bodies = [[] for _ in BANKS]
     entries = []
-    for name, first, last, rows in images:
+    for (name, first, last, rows), save in zip(images, saves):
         for shift in (0, 1):
+            if shift and save is SAVE_GILBY:
+                entries.append(entries[-1])
+                continue
             lines = bytes_for(rows, shift)
             size = code_size(lines)
             if pc + size > BANKS[bank_i][2]:
@@ -166,7 +214,7 @@ def main():
                 pc = BANKS[bank_i][1]
             pc += size
             label = 'spr_%s_%d' % (name.lower(), shift)
-            bodies[bank_i] += routine(label, lines)
+            bodies[bank_i] += routine(label, lines, save)
             entries.append((label, len(rows), 6 + shift, (first - BOX_OFFSET) & 0xFF,
                             BANKS[bank_i][0], (last - BOX_OFFSET) & 0xFF))
     assert len(entries) <= ENTRIES
@@ -182,22 +230,29 @@ def main():
         out += rows_of(str(e[k]) for e in entries)
     out += rows_of('LO(%s_r)' % e[0] for e in entries)
     out += rows_of('HI(%s_r)' % e[0] for e in entries)
-    out += bodies[0]
-    out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', '']
-    boot = ['*SRLOAD PLANET1 8000 4', '*SRLOAD SPRITES 9800 4']
-    for i in range(1, len(BANKS)):
+    slot_of = [0xFF] * 32
+    for i, c in enumerate(slots):
+        slot_of[c] = i
+    out += ['.enemy_slot', '    EQUB ' + ', '.join('&%02X' % v for v in slot_of)]
+    out += ['.enemy_lut']
+    for sl in range(ENEMY_SLOTS):
+        row = [lut.get((sl, v), 0xFF) for v in range(256)]
+        out += ['    EQUB ' + ', '.join('%d' % x for x in row[i:i + 32]) for i in range(0, 256, 32)]
+    out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', 'ASSERT spr_end <= &%04X' % WAVES_ORG, '']
+    boot = ['*SRLOAD PLANET1 8000 4 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG]
+    for i in range(len(BANKS)):
         if not bodies[i]:
             continue
         bank, org, _, fname = BANKS[i]
-        out += ['CLEAR &8000, &C000', 'ORG &%04X' % org, 'GUARD &C000', '.%s_start' % fname.lower()]
+        out += ['CLEAR &%04X, &C000' % org, 'ORG &%04X' % org, 'GUARD &C000', '.%s_start' % fname.lower()]
         out += bodies[i]
         out += ['.%s_end' % fname.lower(), 'SAVE "%s", %s_start, %s_end' % (fname, fname.lower(), fname.lower()), '']
-        boot.append('*SRLOAD %s %04X %d' % (fname, org, bank))
+        boot.append('*SRLOAD %s %04X %d Q' % (fname, org, bank))
     boot.append('*RUN SLICE')
     open(out_asm, 'w').write('\n'.join(out))
     defs = ['\\ Generated by tools/make_sprites.py - do not edit.', '']
     defs += ['IMG_%s = %d' % (img[0], i) for i, img in enumerate(images)]
-    defs += ['BOX_OFFSET = %d' % BOX_OFFSET, '']
+    defs += ['BOX_OFFSET = %d' % BOX_OFFSET, 'WAVES_ORG = &%04X' % WAVES_ORG, 'SPRITE4_ORG = &%04X' % SPRITE4_ORG, '']
     open(out_defs, 'w').write('\n'.join(defs))
     open(out_boot, 'w').write('\n'.join(boot) + '\n')
 

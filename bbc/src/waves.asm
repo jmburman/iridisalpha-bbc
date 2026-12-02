@@ -1,0 +1,2388 @@
+\ Attack waves: Jeff Minter's wave interpreter (ACONT) and the routines
+\ that move, animate and collide the attack ships and Gilby's bullets,
+\ ported from the C64 source (c64/src/iridisalpha.asm) with the same
+\ labels, data layout and logic. Each section below says which C64 lines
+\ it came from. The C64 code is 6502 already, so the port is mostly
+\ syntax; the changes are:
+\
+\ - sprite registers are not written here: objects.asm reads these
+\   tables each frame and draws the sprites (see map_wave_sprites);
+\ - sound, the score and energy displays, warping and the level entry
+\   sequence are not ported yet: their routines are stubs (RTS) and the
+\   sound pointers are dummies;
+\ - zero page moves to &B0-&B9, and Gilby's variables are the ones in
+\   gilby.asm (g_y, c_speed, g_state, g_sprite).
+\
+\ Lives in sideways RAM bank 4 from WAVES_ORG (loaded as WAVES), with the
+\ wave data (wave_data.asm, from tools/extract_waves.py).
+
+ORG WAVES_ORG
+GUARD SPRITE4_ORG
+.waves_start
+INCLUDE "bbc/src/wave_data.asm"
+
+\ C64 zero page
+bulletOffsetRate         = &B0
+currentMSBXPosOffset     = &B1
+currentShipWaveDataLoPtr = &B2
+currentShipWaveDataHiPtr = &B3
+tempVarStorage           = &B4
+tempLoPtr3               = &B5
+tempHiPtr3               = &B6
+tmpPtrLo                 = &B7
+levelDataPtrLo           = &B8
+levelDataPtrHi           = &B9
+
+\ C64 constants (constants.asm)
+AIRBORNE             = G_AIR
+JOYSTICK_FIRE        = &10
+LASER_BULLET         = &EC
+EXPLOSION_START      = &ED
+BLANK_SPRITE         = &F0
+GILBY_AIRBORNE_LEFT  = IMG_GILBY_LEFT      \ compared with g_sprite
+GILBY_AIRBORNE_RIGHT = IMG_GILBY_RIGHT
+planet1Level1Data          = wave_A050
+planet1Level1Data2ndStage  = wave_A078
+
+BLACK = 0 : WHITE = 1 : RED = 2 : CYAN = 3 : PURPLE = 4 : GREEN = 5
+BLUE = 6 : YELLOW = 7 : ORANGE = 8 : BROWN = 9 : LTRED = 10 : GRAY1 = 11
+GRAY2 = 12 : LTGREEN = 13 : LTBLUE = 14 : GRAY3 = 15
+
+\ Gilby's variables
+currentGilbySpeed   = c_speed
+currentGilbySprite  = g_sprite
+gilbyCurrentState   = g_state
+
+\ Set up the tables for a new game on planet 1 level 1
+.waves_init
+{
+    LDA #LO(WAVE_ROOT) : STA topPlanetLevelDataLoPtr : STA bottomPlanetLevelDataLoPtr
+    LDA #HI(WAVE_ROOT) : STA topPlanetLevelDataHiPtr : STA bottomPlanetLevelDataHiPtr
+    LDY #37                     \ UpdateLevelData: byte 37 of the level
+    LDA WAVE_ROOT,Y
+    STA topPlanetStepsBetweenAttackWaveUpdates
+    STA bottomPlanetStepsBetweenAttackWaveUpdates
+    LDA #0
+    STA currentStepsBetweenTopPlanetAttackWaves
+    STA currentStepsBetweenBottomPlanetAttackWaves
+    STA levelEntrySequenceActive
+    RTS
+}
+
+\ Once a frame, in the C64's order (PerformMainGameUpdate): the wave
+\ interpreter, then movement, bullets and the lower planet's bullets.
+.waves_frame
+{
+    LDA g_y : STA gilbyVerticalPositionUpperPlanet
+    LDA joy : EOR #&FF : STA joystickInput
+    JSR PerformMainGameProcessing
+    JSR UpdateAndAnimateAttackShips
+    JSR UpdateBulletPositions
+    LDA gilbyExploding : BEQ no_flash
+    DEC gilbyExploding
+.no_flash
+    RTS
+}
+
+\ Copy the C64 sprite tables into the slots (as the C64's
+\ DrawUpperPlanetAttackShips / DrawLowerPlanetAttackShips write the
+\ sprite registers). C64 x (9 bits, 24 = left edge) becomes MODE 2 pixels
+\ (x - 24) / 2. Upper y: box top line = y - 58, as for Gilby. Lower y: the
+\ C64 mirrors the planets about y = $117 / 2, so the box top is y - 66.
+\ Sprites partly off the top or sides are not drawn.
+.map_wave_sprites
+{
+    LDY #6
+.upper
+    LDA upperPlanetAttackShipsXPosArray,Y : STA tmp
+    LDA upperPlanetAttackShipsMSBXPosArray,Y
+    AND attackShipsMSBXPosOffsetArray,Y
+    JSR c64_x
+    CMP #255 : BEQ u_hide
+    STA obj_x+1,Y
+    LDA upperPlanetAttackShipsYPosArray,Y
+    SEC : SBC #58 : BCC u_hide
+    ADC #BOX_OFFSET - 1         \ C = 1
+    STA obj_y+1,Y
+    LDA upperPlanetAttackShipsColorArray,Y : TAX
+    LDA upperPlanetAttackShipsSpriteValueArray,Y
+    JSR enemy_image
+    BCS u_hide
+    STA obj_img+1,Y
+    JMP u_next
+.u_hide
+    LDA #HIDDEN : STA obj_img+1,Y
+.u_next
+    DEY
+    BNE upper
+
+    LDY #6
+.lower
+    LDA lowerPlanetAttackShipsXPosArray+1,Y : STA tmp
+    LDA lowerPlanetGilbyBulletMSBXPosValue,Y
+    AND attackShipsMSBXPosOffsetArray,Y
+    JSR c64_x
+    CMP #255 : BEQ l_hide
+    STA obj_x+7,Y
+    LDA lowerPlanetAttackShipsYPosArray,Y
+    SEC : SBC #66 : BCC l_hide
+    ADC #BOX_OFFSET - 1
+    STA obj_y+7,Y
+    LDA lowerPlanetAttackShipsColorArray,Y : TAX
+    LDA lowerPlanetAttackShipsSpriteValueArray,Y
+    JSR enemy_image
+    BCS l_hide
+    STA obj_img+7,Y
+    JMP l_next
+.l_hide
+    LDA #HIDDEN : STA obj_img+7,Y
+.l_next
+    DEY
+    BNE lower
+    RTS
+
+\ A = MODE 2 x for C64 x (tmp, plus 256 if A <> 0), or 255 if it is
+\ off screen
+.c64_x
+    CMP #1 : LDA #0 : ROL A : STA tmp+1
+    LDA tmp : SEC : SBC #24 : STA tmp
+    LDA tmp+1 : SBC #0
+    BMI off
+    LSR A
+    LDA tmp : ROR A
+    CMP #MAX_X + 1 : BCS off
+    RTS
+.off
+    LDA #255
+    RTS
+}
+
+\ A = image number for C64 sprite value A in colour index X; C set if
+\ there is none
+.enemy_image
+{
+    STA tmp+1
+    LDA enemy_slot,X
+    BMI none
+    CLC : ADC #HI(enemy_lut) : STA src+1
+    LDA #LO(enemy_lut) : STA src
+    STY tmp
+    LDY tmp+1
+    LDA (src),Y
+    LDY tmp
+    CMP #HIDDEN
+    BEQ none
+    CLC
+    RTS
+.none
+    SEC
+    RTS
+}
+
+\ Variables the C64 keeps elsewhere
+.gilbyVerticalPositionUpperPlanet EQUB &3F
+.gilbyVerticalPositionLowerPlanet EQUB &CA
+.joystickInput               EQUB &FF
+.levelEntrySequenceActive    EQUB 0
+.attractModeCountdown        EQUB 0
+.pauseModeSelected           EQUB 0
+.gilbyHasJustDied            EQUB 0
+.lowerPlanetActivated        EQUB 1
+.topPlanetPointerIndex       EQUB 0
+.bottomPlanetPointerIndex    EQUB 0
+.gilbyExploding              EQUB 0, 0
+.currentEntropy              EQUB 0
+.upperPlanetEntropyStatus    EQUB 0
+.lowerPlanetEntropyStatus    EQUB 0
+.extraAmountToDecreaseEnergyByTopPlanet    EQUB 0
+.extraAmountToDecreaseEnergyByBottomPlanet EQUB 0
+.pointsEarnedTopPlanetByte1      EQUB 0
+.pointsEarnedTopPlanetByte2      EQUB 0
+.pointsEarnedBottomPlanetByte1   EQUB 0
+.pointsEarnedBottomPlanetByte2   EQUB 0
+.lastRegisteredScoringRate   EQUB 1
+.bonusBountiesEarned         EQUB 0
+    EQUB 0
+.starFieldInitialStateArray  EQUB 0
+.pointsToAddToPointsEarnedByte2 EQUB 0
+.temporaryStorageForXRegister EQUB 0
+
+\ Sound: not ported yet
+.primarySoundEffectLoPtr     EQUB 0
+.primarySoundEffectHiPtr     EQUB 0
+.secondarySoundEffectLoPtr   EQUB 0
+.secondarySoundEffectHiPtr   EQUB 0
+.repetitionsForPrimarySoundEffect   EQUB 0
+.repetitionsForSecondarySoundEffect EQUB 0
+newPlanetSound = 0
+bulletSoundEffect = 0
+airborneBulletSoundEffect = 0
+shipCollidedWithGilbySound = 0
+transferToLowerPlanetSoundEffect = 0
+transferToUpperPlanetSoundEffect = 0
+
+\ Not ported yet: the control panel, energy and progress
+.DrawPlanetProgressPointers
+.IncreaseEnergyTopOnly
+.IncreaseEnergyBottomOnly
+.UpdateTopPlanetProgressData
+.UpdateBottomPlanetProgressData
+.DecreaseEnergyStorage
+.UpdateCoreEnergyValues
+.ProcessGilbyExplosion
+    RTS
+
+\ ---- C64 iridisalpha.asm lines 1384-1434
+
+.hasEnteredNewLevel
+    EQUB &01
+.yPosMovementPatternForShips1
+    EQUB &01, &02, &04, &08, &0A, &0C, &0E, &10
+    EQUB &10, &10, &10, &10, &10, &10, &10, &14
+.yPosMovementPatternForShips2
+    EQUB &FF, &FE, &FC, &F9, &F7, &F5, &F3, &F1
+    EQUB &F0, &F0, &F0, &F0, &F0, &F0, &F0, &EC
+
+nullPtr = 0
+    \ This is a pointer table for the data for each of the 4 active ships on the
+    \ top planet and the bottom planet. It gets updated as ships die and levels
+    \ change.
+activeShipsWaveDataLoPtrArray = P%-&02
+    \ Pointers to top planet ships.
+    EQUB LO(planet1Level1Data2ndStage), LO(planet1Level1Data2ndStage), LO(planet1Level1Data2ndStage), LO(planet1Level1Data2ndStage)
+    EQUB LO(nullPtr), LO(nullPtr) \ These two are always zero. This makes it easy
+    \ to use an 'AND #$08'Â on the index to check
+    \ if it is pointing to a top planet ship or a
+    \ bottom planet one. Note that the array actually starts two bytes
+    \ ahead of the first value ('= *-$02' above). THis means the first 4 are
+    \ reference with index 2,3,4,5 rather than 0,1,2,3.
+    \ Pointers to bottom planet ships.
+    EQUB LO(planet1Level1Data2ndStage), LO(planet1Level1Data2ndStage), LO(planet1Level1Data), LO(planet1Level1Data)
+activeShipsWaveDataHiPtrArray = P%-&02
+    \ Pointers to top planet ships.
+    EQUB HI(planet1Level1Data2ndStage), HI(planet1Level1Data2ndStage), HI(planet1Level1Data2ndStage), HI(planet1Level1Data2ndStage)
+    EQUB HI(nullPtr), HI(nullPtr)
+    \ Pointers to bottom planet ships.
+    EQUB HI(planet1Level1Data2ndStage), HI(planet1Level1Data2ndStage), HI(planet1Level1Data), HI(planet1Level1Data)
+
+    \ This is level data, one entry for each level per planet
+indexForYPosMovementForUpperPlanetAttackShips = P%-&02
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+.someKindOfRateLimitingForAttackWaves
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+    EQUB &00, &00
+.updateRateForAttackShips
+    EQUB &00, &00, &02, &02, &02, &02, &00, &00
+    EQUB &02, &02
+.rateForSwitchingToAlternateEnemy
+    EQUB &02, &02, &00, &00, &00, &00, &FF, &FF
+    EQUB &00, &00
+
+.hasReachedSecondWaveAttackShips
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+    EQUB &00, &00
+
+.hasReachedThirdWaveAttackShips
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+    EQUB &00, &00
+.shipsThatHaveBeenHitByABullet
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+    EQUB &00, &00
+.shipHasAlreadyBeenHitByGilby
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+    EQUB &00, &00, &00, &00
+.previousAttackShipIndex
+    EQUB &04
+.nextShipOffset
+    EQUB &00
+.soundEffectInProgress
+    EQUB &00, &01, &00, &01, &00, &00, &01, &00
+\ ---- C64 iridisalpha.asm lines 1476-1527
+    \ SetXToIndexOfShipThatNeedsReplacing
+    \
+    \ Searches activeShipsWaveDataHiPtrArray for an entry with zeroized ptrs
+    \ indicating that the ship has been killed and needs to be replaced.
+    \ Stores the index of the ships that needs replacing in the X register.
+    \-------------------------------------------------------
+.SetXToIndexOfShipThatNeedsReplacing
+    LDA activeShipsWaveDataHiPtrArray,X
+    BEQ FoundOneSoReturn
+    LDA levelEntrySequenceActive
+    BNE ReturnFromSearchingForShips
+    INX
+
+    \ Have we tried all the top planet ships without finding one
+    \ that is dead (i.e. pointer set to zeros) and needs replacing?
+    CPX #&06
+    BEQ ReturnFromSearchingForShips
+    \ Have we tried all the bottom planet ships without finding one
+    \ that is dead (i.e. pointer set to zeros) and needs replacing?
+    CPX #&0C
+    BEQ ReturnFromSearchingForShips
+
+    \ Keep checking.
+    BNE SetXToIndexOfShipThatNeedsReplacing
+
+.ReturnFromSearchingForShips
+    LDA #&00
+    RTS
+
+.FoundOneSoReturn
+    LDA #&FF
+
+.ReturnEarly
+    RTS
+
+.topPlanetLevelDataLoPtr
+    EQUB &A0
+.topPlanetLevelDataHiPtr
+    EQUB &A0
+.bottomPlanetLevelDataLoPtr
+    EQUB &58
+.bottomPlanetLevelDataHiPtr
+    EQUB &1E
+.enemiesKilledTopPlanetsSinceLastUpdate
+    EQUB &28, &00, &00, &00
+.enemiesKilledTopPlanetsSinceLastUpdatePtr
+    EQUB &00
+.enemiesKilledBottomPlanetsSinceLastUpdate
+    EQUB &18, &00, &00, &00
+.enemiesKilledBottomPlanetsSinceLastUpdatePtr
+    EQUB &00
+.currentLevelInTopPlanets
+    EQUB &06, &02, &06, &0A
+.currentLevelInTopPlanetsPtr
+    EQUB &08
+.currentLevelInBottomPlanets
+    EQUB &09, &0E, &0A, &0B, &01
+.topPlanetStepsBetweenAttackWaveUpdates
+    EQUB &04
+.bottomPlanetStepsBetweenAttackWaveUpdates
+    EQUB &04
+.currentStepsBetweenTopPlanetAttackWaves
+    EQUB &00
+.currentStepsBetweenBottomPlanetAttackWaves
+    EQUB &00
+
+    \-------------------------------------------------------
+\ ---- C64 iridisalpha.asm lines 1528-2770
+    \ PerformMainGameProcessing
+    \-------------------------------------------------------
+.PerformMainGameProcessing
+    LDA levelEntrySequenceActive
+    BNE MainGameProcReturnEarly
+    LDA gilbyHasJustDied
+    BEQ MainGameGilbyAlive
+
+    JMP ProcessGilbyExplosion
+    \Returns
+
+.MainGameGilbyAlive
+    JSR PerformMainAttackWaveProcessing
+    JSR UpdateAttackShipsPosition
+    JSR DetectAttackShipCollisionWithGilby
+    JSR DecreaseEnergyStorage
+    JSR UpdateCoreEnergyValues
+    DEC gameSequenceCounter
+    BEQ GetNewWaveDataForAnyDeadShips
+.MainGameProcReturnEarly
+    RTS
+
+.gameSequenceCounter
+    EQUB &14
+
+    \-------------------------------------------------------
+    \ GetNewWaveDataForAnyDeadShips
+    \-------------------------------------------------------
+.GetNewWaveDataForAnyDeadShips
+    LDA #&20
+    STA gameSequenceCounter
+    LDX #&02
+    JSR SetXToIndexOfShipThatNeedsReplacing
+    BEQ b4A1F \ Didn't find any dead ships to replace.
+
+    LDA topPlanetStepsBetweenAttackWaveUpdates
+    CMP currentStepsBetweenTopPlanetAttackWaves
+    BEQ b4A1F \ Skips updating waves for top planet.
+
+    LDA topPlanetLevelDataLoPtr
+    STA activeShipsWaveDataLoPtrArray,X
+    LDA topPlanetLevelDataHiPtr
+    STA activeShipsWaveDataHiPtrArray,X
+    TXA
+    TAY
+    JSR UpdateCurrentShipWaveDataPtrs
+    INC currentStepsBetweenTopPlanetAttackWaves
+
+.b4A1F
+    LDX #&08
+    JSR SetXToIndexOfShipThatNeedsReplacing
+    BEQ ReturnEarly \ Skips updating waves for bottom planet.
+
+    LDA bottomPlanetStepsBetweenAttackWaveUpdates
+    CMP currentStepsBetweenBottomPlanetAttackWaves
+    BEQ ReturnEarly \ Skips updating waves for bottom planet.
+
+    LDA bottomPlanetLevelDataLoPtr
+    STA activeShipsWaveDataLoPtrArray,X
+    LDA bottomPlanetLevelDataHiPtr
+    STA activeShipsWaveDataHiPtrArray,X
+    TXA
+    CLC
+    ADC #&02
+    TAY
+    INC currentStepsBetweenBottomPlanetAttackWaves
+    \ Falls through
+
+    \-------------------------------------------------------
+    \ UpdateCurrentShipWaveDataPtrs
+    \-------------------------------------------------------
+.UpdateCurrentShipWaveDataPtrs
+    LDA activeShipsWaveDataLoPtrArray,X
+    STA currentShipWaveDataLoPtr
+    LDA activeShipsWaveDataHiPtrArray,X
+    STA currentShipWaveDataHiPtr
+    LDA #&00
+    STA updatingWaveData
+    STA shipHasAlreadyBeenHitByGilby,X
+    \ Y contains the index of the previous enemy ship.
+    STY previousAttackShipIndex
+    \ Falls through
+
+    \-------------------------------------------------------
+    \ GetWaveDataForNewShip
+    \ Loads the wave data for the current wave from level_data.asm and level_data2.asm.
+    \ currentShipWaveDataLoPtr is a reference to one of the data chunks in those
+    \ files.
+    \-------------------------------------------------------
+.GetWaveDataForNewShip
+    \ X is the index of the ship in activeShipsWaveDataLoPtrArray
+    LDY #&00
+    LDA (currentShipWaveDataLoPtr),Y
+    STA upperPlanetAttackShipsColorArray + &01,X
+
+    \ Byte 6 ($06): Usually an update rate for the attack ships.
+    LDY #&06
+    LDA (currentShipWaveDataLoPtr),Y
+    STA rateForSwitchingToAlternateEnemy,X
+
+    \ Byte 11; Some kind of rate limit.
+    LDY #11
+    LDA (currentShipWaveDataLoPtr),Y
+    STA someKindOfRateLimitingForAttackWaves,X
+
+    LDA #&00
+    STA indexForYPosMovementForUpperPlanetAttackShips,X
+
+    \ Byte 15; Update Rate for Attack Waves
+    LDY #15
+    LDA (currentShipWaveDataLoPtr),Y
+    STA updateRateForAttackShips,X
+
+    \ Byte 1 (Index $01): Sprite value for the attack ship for the upper planet.
+    LDY #&01
+    LDA (currentShipWaveDataLoPtr),Y
+    STA upperPlanetAttackShipsSpriteValueArray + &01,X
+
+    \ Store the sprite value in the storage used to reload the game
+    \ from pause mode or a restart.
+    TXA
+    TAY
+    LDX orderForUpdatingPositionOfAttackShips,Y
+    \ Byte 1 (Index $01): Sprite value for the attack ship for the upper planet.
+    LDY #&01
+    LDA (currentShipWaveDataLoPtr),Y
+    STA upperPlanetAttackShipSpritesLoadedFromBackingData,X
+
+    \ Byte 2 (Index $02): The 'end' sprite value for the attack ship's animation
+    \ for the upper planet.
+    LDY #&02
+    LDA (currentShipWaveDataLoPtr),Y
+    STA upperPlanetAttackShipSpriteAnimationEnd,X
+
+    \ Byte 3 (Index $03): The animation frame rate for the attack ship.
+    LDY #&03
+    LDA (currentShipWaveDataLoPtr),Y
+    STA upperPlanetAttackShipAnimationFrameRate,X
+    STA upperPlanetAttackShipInitialFrameRate,X
+
+    \ Check if we're on the upper planet.
+    TXA
+    AND #&04
+    BEQ WaveDataOnUpperPlanet
+
+    \ We're on the lower planet.
+    INY
+    \ Y is now 4
+    \ Byte 4 (Index $04): Sprite value for the attack ship for the lower planet.
+    LDA (currentShipWaveDataLoPtr),Y
+    STA upperPlanetAttackShipSpritesLoadedFromBackingData,X
+
+    INY
+    \ Y is now 5
+    \ Byte 5 (Index $05): The 'end' sprite value for the ship's lower planet animation.
+    LDA (currentShipWaveDataLoPtr),Y
+    STA upperPlanetAttackShipSpriteAnimationEnd,X
+
+    TXA
+    TAY
+    LDA indexForActiveShipsWaveData,X
+    TAY
+    LDA upperPlanetAttackShipSpritesLoadedFromBackingData,X
+    STA upperPlanetAttackShipsSpriteValueArray + &01,Y
+
+.WaveDataOnUpperPlanet
+    \ Y is now 18 ($12) - Byte 18 in the wave data
+    \ which is the x-pos movement for the attack ship.
+    LDY #18
+    LDA (currentShipWaveDataLoPtr),Y
+    CMP #&80
+    \ Ignore if the upper bit is set.
+    BEQ GetYPosMovement
+    STA xPosMovementForUpperPlanetAttackShip,X
+
+.GetYPosMovement
+    INY
+    \ Y is now 19 ($13) - Byte 19. This has the Y-Pos movement for the
+    \ attack ship.
+    LDA (currentShipWaveDataLoPtr),Y
+    CMP #&80
+    \ Ignore if the upper bit is set.
+    BEQ GetXPosFrameRate
+    AND #&F0
+    CMP #&20
+    BEQ b4AD6
+    \ Y is still 19 ($13) - Byte 19.
+    \ This has the Y-Pos movement for the attack ship.
+    LDA (currentShipWaveDataLoPtr),Y
+    JMP LoadYPosForAttackShip
+
+.b4AD6
+    TXA
+    STX temporaryStorageForXRegister
+    AND #&04
+    BNE LowerBitOfYPosSet
+    \ Y is still 19 ($13) - Byte 19.
+    \ This has the Y-Pos movement for the attack ship.
+    LDA (currentShipWaveDataLoPtr),Y
+    AND #&0F
+    TAX
+    LDA yPosMovementPatternForShips2,X
+    LDX temporaryStorageForXRegister
+    JMP LoadYPosForAttackShip
+
+    \ Y is still 19 ($13) - Byte 19.
+    \ This has the Y-Pos movement for the attack ship.
+.LowerBitOfYPosSet
+    LDA (currentShipWaveDataLoPtr),Y
+    AND #&0F
+    TAX
+    LDA yPosMovementPatternForShips1,X
+    LDX temporaryStorageForXRegister
+
+.LoadYPosForAttackShip
+    STA yPosMovementForUpperPlanetAttackShips,X
+
+.GetXPosFrameRate
+    INY
+    \ Y is now 20 ($14) - Byte 20.
+    \ X Pos Frame Rate for the Attack ship.
+    LDA (currentShipWaveDataLoPtr),Y
+    CMP #&80
+    \ Ignore if the upper bit is set.
+    BEQ GetYPosFrameRate
+
+    STA upperPlanetInitialXPosFrameRateForAttackShip,X
+    STA upperPlanetXPosFrameRateForAttackShip,X
+
+.GetYPosFrameRate
+    INY
+    \ Y is now 21 ($15) - Byte 21.
+    \ Y Pos Frame Rate for the Attack ship.
+    LDA (currentShipWaveDataLoPtr),Y
+    CMP #&80
+    \ Ignore if the upper bit is set.
+    BEQ MaybeSetInitialRandomPositionsOfEnemy
+
+    STA upperPlanetInitialYPosFrameRateForAttackShips,X
+    STA upperPlanetYPosFrameRateForAttackShips,X
+
+.MaybeSetInitialRandomPositionsOfEnemy
+    LDA #&01
+    LDA updatingWaveData
+    BEQ SetInitialRandomPositionsOfEnemy
+    RTS
+
+    \ Set the initial Y Position of the new attack ships.
+    \ This is random.
+previousAttackShipIndexTmp = tmpPtrLo
+.SetInitialRandomPositionsOfEnemy
+    LDY previousAttackShipIndex
+    LDA indexForActiveShipsWaveData,X
+    TAX
+    LDA attackShipsMSBXPosOffsetArray + &01,X
+    STA upperPlanetAttackShipsMSBXPosArray + &01,Y
+    JSR PutProceduralByteInAccumulatorRegister
+    AND #&7F
+    CLC
+    ADC #&20
+    STA upperPlanetAttackShipsXPosArray + &01,Y
+
+    \ Are we on the upper or lower planet?
+    TYA
+    AND #&08
+    BNE SetInitialRandomPositionLowerPlanet
+
+.SetInitialRandomPositionUpperPlanet
+    JSR PutProceduralByteInAccumulatorRegister
+    AND #&3F
+    CLC
+    ADC #&40
+    STA upperPlanetAttackShipsYPosArray + &01,Y
+
+    STY previousAttackShipIndexTmp
+    \ Byte 6 ($06): Usually an update rate for the attack ships.
+    LDY #&06
+    LDA (currentShipWaveDataLoPtr),Y
+    BNE ReturnFromLoadingWaveDataEarly
+
+    \ Byte 8 ($08): Default initiation Y position for the enemy.
+    LDY #&08
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ ReturnFromLoadingWaveDataEarly
+
+    LDA #&6C
+    LDY previousAttackShipIndexTmp
+    STA upperPlanetAttackShipsYPosArray + &01,Y
+
+.ReturnFromLoadingWaveDataEarly
+    RTS
+
+.SetInitialRandomPositionLowerPlanet
+    JSR PutProceduralByteInAccumulatorRegister
+    AND #&3F
+    CLC
+    ADC #&98
+    STA upperPlanetAttackShipsYPosArray + &01,Y
+
+    STY previousAttackShipIndexTmp
+    \ Byte 6 ($06): Determines if the inital Y Position of the ship is random or uses a default.
+    LDY #&06
+    LDA (currentShipWaveDataLoPtr),Y
+    BNE ReturnFromLoadingWaveData
+
+    \ Byte 8 ($08): A Hi-Ptr to wave data normally but treated here .
+    LDY #&08
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ ReturnFromLoadingWaveData
+
+    \ Set Y Pos to $90 if we have wave data in Bytes 8-9.
+    LDA #&90
+    LDY previousAttackShipIndexTmp
+    STA upperPlanetAttackShipsYPosArray + &01,Y
+
+.ReturnFromLoadingWaveData
+    RTS
+
+.orderForUpdatingPositionOfAttackShips
+    EQUB &00, &00, &00, &01, &02, &03, &00, &00
+    EQUB &04, &05, &06, &07
+.indexForActiveShipsWaveData
+    EQUB &02, &03, &04, &05, &08, &09, &0A, &0B
+.indexIntoUpperPlanetAttackShipXPosAndYPosArray
+    EQUB &00, &00, &02, &03, &04, &05, &00, &00
+    EQUB &0A, &0B, &0C, &0D
+.indexIntoUpperPlanetAttackShipsYPosArray
+    EQUB &02, &03, &04, &05, &0A, &0B, &0C, &0D
+.indexIntoYPosMovementForUpperPlanetAttackShips
+    EQUB &00, &00, &00, &01, &02, &03, &00, &00
+    EQUB &00, &00, &04, &05, &06, &07
+.indexIntoAttackWaveDataHiPtrArray
+    EQUB &00, &00, &02, &03, &04, &05, &00, &00
+    EQUB &00, &00, &08, &09, &0A, &0B
+    \-------------------------------------------------------
+    \ PerformMainAttackWaveProcessing
+    \-------------------------------------------------------
+.PerformMainAttackWaveProcessing
+    LDY #&00
+    LDA pauseModeSelected
+    BEQ UpdateEnemyStateLoop
+    RTS
+
+    \ This loop updates the state of each of the 8 attack ships
+    \ that are active at any one time tracked by activeShipsWaveDataLoPtrArray. It's 4 for the
+    \ top planet, and 4 for the bottom planet.
+.UpdateEnemyStateLoop
+    LDX indexForActiveShipsWaveData,Y
+    LDA activeShipsWaveDataHiPtrArray,X
+    \ When there is no ship (anymore) for an entry its pointer will be zeroes.
+    BEQ NoShipToUpdate
+    STY tempVarStorage
+    JSR ProcessAttackWaveDataForActiveShip
+    LDY tempVarStorage
+.NoShipToUpdate
+    INY
+    CPY #&08
+    BNE UpdateEnemyStateLoop
+
+    LDA hasEnteredNewLevel
+    BEQ ReturnFromMainWave
+    LDA #&00
+    STA currentStepsBetweenTopPlanetAttackWaves
+    STA currentStepsBetweenBottomPlanetAttackWaves
+    STA hasEnteredNewLevel
+.ReturnFromMainWave
+    RTS
+
+    \-------------------------------------------------------
+    \ ProcessAttackWaveDataForActiveShip
+    \-------------------------------------------------------
+.ProcessAttackWaveDataForActiveShip
+    \ X is the current value in indexForActiveShipsWaveData
+    STA currentShipWaveDataHiPtr
+    LDA activeShipsWaveDataLoPtrArray,X
+    STA currentShipWaveDataLoPtr
+    LDA hasEnteredNewLevel
+    BEQ StillOnSameLevel
+
+    \ We've entered a new level.
+    \ Get the wave data from the wave data store and return
+    LDA #HI(attackWaveData)
+    STA currentShipWaveDataHiPtr
+    LDA #LO(attackWaveData)
+    STA currentShipWaveDataLoPtr
+    JMP GetWaveDataForShipForNewLevel
+    \ Returns
+
+
+.StillOnSameLevel
+    LDA shipsThatHaveBeenHitByABullet,X
+    BNE UpdateScoresAfterHittingShipWithBullet
+    JMP CheckForCollisionsBeforeUpdatingCurrentShipsWaveData
+    \ Returns
+
+    \-------------------------------------------------------
+    \ UpdateScoresAfterHittingShipWithBullet
+    \-------------------------------------------------------
+.UpdateScoresAfterHittingShipWithBullet
+    LDA #&00
+    STA shipsThatHaveBeenHitByABullet,X
+
+    LDA #LO(newPlanetSound)
+    STA secondarySoundEffectLoPtr
+    LDA #HI(newPlanetSound)
+    STA secondarySoundEffectHiPtr
+    JSR ResetRepetitionForSecondarySoundEffect
+    LDA #&1C
+    STA soundEffectInProgress
+
+    \ Did the bullet hit a ship on the top planet or bottom planet?
+    TXA
+    PHA
+    AND #&08
+    BNE BulletHitShipOnBottomPlanet
+
+    \ Bullet hit a ship on the top planet.
+
+    \ Hitting the warp gate increments the planet for warp.
+    LDA levelEntrySequenceActive
+    BNE AddPointsForHittingEnemy
+    LDA attractModeCountdown
+    BNE AddPointsForHittingEnemy
+    INC topPlanetPointerIndex
+    LDA topPlanetPointerIndex
+    CMP currentTopPlanet
+    BNE AddPointsForHittingEnemy
+
+    LDA #&00
+    STA topPlanetPointerIndex
+    \ Get the points multiplier for hitting enemies in this level
+    \ from the wave data.
+.AddPointsForHittingEnemy
+    \ Byte 34
+    LDY #34
+    LDA (currentShipWaveDataLoPtr),Y
+    JSR CalculatePointsForByte2
+    CLC
+    ADC pointsEarnedTopPlanetByte1
+    STA pointsEarnedTopPlanetByte1
+    LDA pointsEarnedTopPlanetByte2
+    ADC pointsToAddToPointsEarnedByte2
+    STA pointsEarnedTopPlanetByte2
+    JMP ContinueCalculatingScoreFromHit
+
+    \ Bullet hit a ship on the bottom planet.
+.BulletHitShipOnBottomPlanet
+    \ Hitting the warp gate increments the planet for warp.
+    LDA levelEntrySequenceActive
+    BNE AddPointsForHittingEnemyLowerPlanet
+    LDA attractModeCountdown
+    BNE AddPointsForHittingEnemyLowerPlanet
+    INC bottomPlanetPointerIndex
+    LDA bottomPlanetPointerIndex
+    CMP currentBottomPlanet
+    BNE AddPointsForHittingEnemyLowerPlanet
+
+    LDA #&00
+    STA bottomPlanetPointerIndex
+    \ Get the points multiplier for hitting enemies in this level
+    \ from the wave data.
+.AddPointsForHittingEnemyLowerPlanet
+    \ Byte 34
+    LDY #34
+    LDA (currentShipWaveDataLoPtr),Y
+    JSR CalculatePointsForByte2
+    CLC
+    ADC pointsEarnedBottomPlanetByte1
+    STA pointsEarnedBottomPlanetByte1
+    LDA pointsEarnedBottomPlanetByte2
+    ADC pointsToAddToPointsEarnedByte2
+    STA pointsEarnedBottomPlanetByte2
+
+.ContinueCalculatingScoreFromHit
+    JSR DrawPlanetProgressPointers
+    PLA
+    TAX
+    \ Get the points multiplier for hitting enemies in this level
+    \ from the wave data.
+    LDY #34
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ LoadExplosionAnimation
+    LDA attractModeCountdown
+    BNE LoadExplosionAnimation
+
+    \ Are we on the bottom planet?
+    TXA
+    AND #&08
+    BNE UpdateProgressBottomPlanet
+
+    \ We're on the top planet.
+    JSR IncreaseEnergyTopOnly
+    JSR UpdateTopPlanetProgressData
+    JMP LoadExplosionAnimation
+
+.UpdateProgressBottomPlanet
+    JSR UpdateBottomPlanetProgressData
+    JSR IncreaseEnergyBottomOnly
+
+    \ Byte 29: Load the explosion animation, if there is one. For most
+    \ enemies this is the spinning rings defined by spinningRings.
+.LoadExplosionAnimation
+    LDY #29
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ CheckForCollisionsBeforeUpdatingCurrentShipsWaveData
+    \ There's a Hi Ptr for the explosion animation, so decrement
+    \ Y to point it at the Lo Ptr and load the ptrs as the new
+    \ wave data for the enemy.
+    DEY
+    JMP UpdateWaveDataPointersForCurrentEnemy
+    \Returns
+
+    \-------------------------------------------------------
+    \ CheckForCollisionsBeforeUpdatingCurrentShipsWaveData
+    \-------------------------------------------------------
+.CheckForCollisionsBeforeUpdatingCurrentShipsWaveData
+    \ X is the current value in indexForActiveShipsWaveData
+    \ We're checking if this is the first time the ship has been hit by the gilby.
+    \ If so, there may be a new state for the enemy to turn into, e.g. a licker ship
+    \ seed turning into a licker ship.
+    LDA shipHasAlreadyBeenHitByGilby,X
+    BEQ JumpToGetNewShipDataFromDataStore
+
+    LDA #&00
+    STA shipHasAlreadyBeenHitByGilby,X
+
+    \ Byte 31: Check if there is another set of wave data to get for this wave when it is first hit.
+    LDY #31
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ JumpToGetNewShipDataFromDataStore
+
+    \ Byte 14 (Index $0E): Controls the rate at which new enemies are added?
+    \ Is there a rate at which new enemies are added?
+    LDY #14
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ CheckCollisionType
+
+    TXA
+    AND #&08 \ Is X pointing to lower planet ships?
+    BNE DecrementStepsThenCheckCollisionsForBottomPlanet
+
+    \ X is pointing to a top planet ship.
+    DEC currentStepsBetweenTopPlanetAttackWaves
+    JMP CheckCollisionType
+    \ Returns
+
+    \-------------------------------------------------------
+    \ JumpToGetNewShipDataFromDataStore
+    \-------------------------------------------------------
+.JumpToGetNewShipDataFromDataStore
+    JMP GetNewShipDataFromDataStore
+    \ Returns
+
+    \-------------------------------------------------------
+    \ DecrementStepsThenCheckCollisionsForBottomPlanet
+    \-------------------------------------------------------
+.DecrementStepsThenCheckCollisionsForBottomPlanet
+    DEC currentStepsBetweenBottomPlanetAttackWaves
+    \ Falls through
+    \-------------------------------------------------------
+    \ CheckCollisionType
+    \-------------------------------------------------------
+.CheckCollisionType
+    \ Byte 36: Does an exploded version of the enemy allow us to warp to the
+    \ other planet?
+    LDY #36
+    LDA (currentShipWaveDataLoPtr),Y
+    BNE MaybeTransferToOtherPlanet
+    JMP UpdateEnergyLevelsAfterCollision
+    \Returns
+
+    \-------------------------------------------------------
+    \ MaybeTransferToOtherPlanet
+    \-------------------------------------------------------
+.MaybeTransferToOtherPlanet
+    LDA joystickInput
+    AND #JOYSTICK_FIRE
+    BEQ JumpToGetNewShipDataFromDataStore
+
+    \ Fire not pressed while passing through explosion ring so can
+    \ transfer to other planet
+    LDA lowerPlanetActivated
+    BNE JumpToGetNewShipDataFromDataStore
+
+    LDA setToZeroIfOnUpperPlanet
+    BNE TransferToTheUpperPlanet \ BNE, so branch if setToZeroIfOnUpperPlanet is not $00.
+
+    \ Transfer to the lower planet.
+    JSR ResetRepetitionForPrimarySoundEffect
+    LDA #LO(transferToLowerPlanetSoundEffect)
+    STA primarySoundEffectLoPtr
+    LDA #HI(transferToLowerPlanetSoundEffect)
+    STA primarySoundEffectHiPtr
+
+    \ We're setting setToZeroIfOnUpperPlanet to $08 here to
+    \ indicate we're now on the lower planet.
+    LDA #&08
+    \ We always branch to InitializeStateAfterPlanetTransfer
+    \ since A is always $08 here.
+    BNE InitializeStateAfterPlanetTransfer
+
+.TransferToTheUpperPlanet
+    JSR ResetRepetitionForPrimarySoundEffect
+    LDA #LO(transferToUpperPlanetSoundEffect)
+    STA primarySoundEffectLoPtr
+    LDA #HI(transferToUpperPlanetSoundEffect)
+    STA primarySoundEffectHiPtr
+
+    \ We're setting setToZeroIfOnUpperPlanet to $00 here to
+    \ indicate we're now on the upper planet.
+    LDA #&00
+.InitializeStateAfterPlanetTransfer
+    STA setToZeroIfOnUpperPlanet
+    LDA #&00
+    STA currentEntropy
+    LDA #&08
+    STA upperPlanetEntropyStatus
+    STA lowerPlanetEntropyStatus
+    LDA #&05
+    STA gilbyExploding
+    LDA #&04
+    STA starFieldInitialStateArray - &01
+    \ Falls through
+
+    \-------------------------------------------------------
+    \ UpdateEnergyLevelsAfterCollision
+    \-------------------------------------------------------
+.UpdateEnergyLevelsAfterCollision
+    \ Byte 35: Check if the enemy saps energy from the gilby?
+    LDY #35
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ NoMultiplierAppliedToCollision
+
+    LDA #LO(shipCollidedWithGilbySound)
+    STA primarySoundEffectLoPtr
+    LDA #HI(shipCollidedWithGilbySound)
+    STA primarySoundEffectHiPtr
+    JSR ResetRepetitionForPrimarySoundEffect
+    LDA #&0E
+    STA gilbyExploding
+    LDA #&02
+    STA starFieldInitialStateArray - &01
+    LDA currentGilbySpeed
+    EOR #&FF
+    CLC
+    ADC #&01
+    STA currentGilbySpeed
+
+    LDA setToZeroIfOnUpperPlanet
+    BEQ EnergyUpdateTopPlanet
+
+    LDA extraAmountToDecreaseEnergyByBottomPlanet
+    BNE NoMultiplierAppliedToCollision
+    \ Y is still 35.
+    LDA (currentShipWaveDataLoPtr),Y
+    JSR AugmentAmountToDecreaseEnergyByBountiesEarned
+    STA extraAmountToDecreaseEnergyByBottomPlanet
+    BNE NoMultiplierAppliedToCollision
+
+.EnergyUpdateTopPlanet
+    LDA extraAmountToDecreaseEnergyByTopPlanet
+    BNE NoMultiplierAppliedToCollision
+    \ Y is still 35.
+    LDA (currentShipWaveDataLoPtr),Y
+    JSR AugmentAmountToDecreaseEnergyByBountiesEarned
+    STA extraAmountToDecreaseEnergyByTopPlanet
+
+.NoMultiplierAppliedToCollision
+    \ Byte 30: Hi/Lo Ptr for the Explosion Sprite
+    LDY #30
+    JMP UpdateWaveDataPointersForCurrentEnemy
+    \ Returns
+
+    \-------------------------------------------------------
+    \ GetNewShipDataFromDataStore
+    \-------------------------------------------------------
+.GetNewShipDataFromDataStore
+    LDA hasReachedSecondWaveAttackShips,X
+    BEQ No2ndWaveData
+
+    LDA #&00
+    STA hasReachedSecondWaveAttackShips,X
+
+    \ Byte 25: The 2nd stage of wave data for this enemy.
+    LDY #25
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ No2ndWaveData
+
+    DEY
+    JMP UpdateWaveDataPointersForCurrentEnemy
+
+.No2ndWaveData
+    LDA hasReachedThirdWaveAttackShips,X
+    BEQ No3rdWaveData
+
+    LDA #&00
+    STA hasReachedThirdWaveAttackShips,X
+
+    \ Byte 27: The 3rd stage of wave data for this enemy.
+    LDY #27
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ No3rdWaveData
+
+    DEY
+    JMP UpdateWaveDataPointersForCurrentEnemy
+
+.No3rdWaveData
+    LDA joystickInput
+    AND #&10
+    BNE No4thWaveData
+
+    \ Fire is pressed.
+
+    \ Byte 33: Check if we should load extra stage data for this enemy.
+    \ FIXME: When this is set it would incorrectly expect there
+    \ to be a hi/lo ptr in $20 and $21, when there isn't.
+    LDY #33
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ No4thWaveData
+    DEY
+    JMP UpdateWaveDataPointersForCurrentEnemy
+    \ Returns
+
+.No4thWaveData
+    LDA updateRateForAttackShips,X
+    BEQ UpdateAttackShipDataForNewShip
+    DEC updateRateForAttackShips,X
+    BNE UpdateAttackShipDataForNewShip
+    \ Byte 14: Controls the rate at which new enemies are added.
+    \ This is only set when the current ship data is defaultExplosion
+    \ so in most cases we will go straight to SwitchToAlternatingWaveData.
+    LDY #14
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ SwitchToAlternatingWaveData
+
+    \ Are we on the top or bottom planet?
+    TXA
+    AND #&08
+    BNE NewShipDataForBottomPlanet
+
+    \ We're on the top planet.
+    DEC currentStepsBetweenTopPlanetAttackWaves
+    JMP SwitchToAlternatingWaveData
+
+.NewShipDataForBottomPlanet
+    DEC currentStepsBetweenBottomPlanetAttackWaves
+
+.SwitchToAlternatingWaveData
+    LDY #16
+
+    \-------------------------------------------------------
+    \ UpdateWaveDataPointersForCurrentEnemy
+    \-------------------------------------------------------
+.UpdateWaveDataPointersForCurrentEnemy
+    \ Byte 16  Y has been set to 16 above, so we're pulling in the pointer
+    \ to the second tranche of wave data for this level.
+    \ Or Y has been set by the caller.
+    LDA (currentShipWaveDataLoPtr),Y
+    PHA
+    INY
+    \ Byte 17
+    LDA (currentShipWaveDataLoPtr),Y
+
+    \ If we have a nullPtr then there's no wave data to get
+    \ so the enemy ship can be cleared out and we can return.
+    BEQ ClearDeadShipFromLevelData
+
+    STA activeShipsWaveDataHiPtrArray,X
+    STA currentShipWaveDataHiPtr
+    PLA
+    STA currentShipWaveDataLoPtr
+    STA activeShipsWaveDataLoPtrArray,X
+    \ Falls through
+
+    \-------------------------------------------------------
+    \ GetWaveDataForShipForNewLevel
+    \-------------------------------------------------------
+.GetWaveDataForShipForNewLevel
+    LDA #&FF
+    STA updatingWaveData
+    JSR GetWaveDataForNewShip
+    LDA #&00
+    STA updatingWaveData
+    RTS
+
+    \-------------------------------------------------------
+    \ ClearDeadShipFromLevelData
+    \-------------------------------------------------------
+.ClearDeadShipFromLevelData
+    LDA #&F0
+    STA upperPlanetAttackShipsSpriteValueArray + &01,X
+    PHA
+    LDA #&00
+    STA activeShipsWaveDataHiPtrArray,X
+    LDY orderForUpdatingPositionOfAttackShips,X
+    PLA
+    STA upperPlanetAttackShipSpritesLoadedFromBackingData,Y
+    LDA #&F1
+    STA upperPlanetAttackShipSpriteAnimationEnd,Y
+    PLA
+    RTS
+
+.positionRelativeToGilby
+    EQUB &00
+.updatingWaveData
+    EQUB &00
+.currentTopPlanet
+    EQUB &01
+.currentBottomPlanet
+    EQUB &01
+
+newMovementHiPtr = tempHiPtr3
+newMovementLoPtr = tempLoPtr3
+
+    \-------------------------------------------------------
+    \ UpdateAttackShipDataForNewShip
+    \-------------------------------------------------------
+.UpdateAttackShipDataForNewShip
+    \ This section up to MaybeQuicklyGravitatesToGilby is unused
+    \ because Bytes 9 and 10 are never actually set. This also means
+    \ Byte 11 is never used because someKindOfRateLimitingForAttackWaves
+    \ is only ever referenced here.
+    \ It looks like Byte 11 contains a value X so that for every Xth ship
+    \ we add here Bytes 9 and 10 are used to set its initial position on the
+    \ screen and an initial frame rate for the enemy. For this to work Bytes 9
+    \ and 10 would have to contain the Hi/Lo Ptr to an address to Bytes 18-21
+    \ in this or another set of level data.
+
+    \ Byte 10:
+    LDY #10
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ MaybeQuicklyGravitatesToGilby
+
+.UnusedRoutine
+    \ As above, this section is never reached because Byte 10 is never set.
+    DEC someKindOfRateLimitingForAttackWaves,X
+    BNE MaybeQuicklyGravitatesToGilby
+
+    \ Store Bytes 10 and 11 in tempLoPtr3 and newMovementHiPtr respectively.
+    STA newMovementHiPtr
+    DEY
+    \ Byte 9: Y is now $09.
+    LDA (currentShipWaveDataLoPtr),Y
+    STA newMovementLoPtr
+
+    \ Byte 11 in the wave data defines some kind of rate limiting.
+    LDY #11
+    LDA (currentShipWaveDataLoPtr),Y
+    STA someKindOfRateLimitingForAttackWaves,X
+
+    \ newMovementLoPtr would have pointed to some section of Bytes 18-21
+    \ in another set of leval data. So it would get loaded here to
+    \ populate the behaviour for the attack wave.
+    LDY indexForYPosMovementForUpperPlanetAttackShips,X
+    LDA orderForUpdatingPositionOfAttackShips,X
+    TAX
+    LDA (newMovementLoPtr),Y
+    CMP #&80
+    BEQ SkipLoadingWaveData
+
+    \ Load Byte 18, the X Pos movememnt.
+    LDA (newMovementLoPtr),Y
+    STA xPosMovementForUpperPlanetAttackShip,X
+
+    \ Load Byte 19, the Y Pos movement.
+    INY
+    LDA (newMovementLoPtr),Y
+    STA yPosMovementForUpperPlanetAttackShips,X
+
+    \ Load Byte 20, the X Pos framerate.
+    INY
+    LDA (newMovementLoPtr),Y
+    STA upperPlanetInitialXPosFrameRateForAttackShip,X
+    STA upperPlanetXPosFrameRateForAttackShip,X
+
+    \ Load Byte 21, the Y Pos framerate.
+    INY
+    LDA (newMovementLoPtr),Y
+    STA upperPlanetInitialYPosFrameRateForAttackShips,X
+    STA upperPlanetYPosFrameRateForAttackShips,X
+
+    INY
+    LDA indexForActiveShipsWaveData,X
+    TAX
+    TYA
+    STA indexForYPosMovementForUpperPlanetAttackShips,X
+    JMP MaybeQuicklyGravitatesToGilby
+
+    \ Load the Lo Ptr for Wave data, but this is never used.
+    \ We never here because $0A in the wave data is never set either.
+.SkipLoadingWaveData
+    LDY #&0C
+    LDA indexForActiveShipsWaveData,X
+    TAX
+    JMP UpdateWaveDataPointersForCurrentEnemy
+
+.MaybeQuicklyGravitatesToGilby
+    \ Byte 23:  Does the enemy gravitate quickly towards the gilby when it is shot?
+    LDY #23
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ MaybeStickyAttackShipBehaviour
+
+    \ After being destroyed the enemy gravitates quickly towards the gilby.
+    \ There are two types of behaviour $01 or $23.
+    CLC
+    ADC gilbyVerticalPositionUpperPlanet
+    STA positionRelativeToGilby
+    LDA orderForUpdatingPositionOfAttackShips,X
+    TAX
+    LDA upperPlanetYPosFrameRateForAttackShips,X
+    CMP #&01
+    BNE NoVerticalMovementRequired
+    \ Y is still 23.
+    LDA (currentShipWaveDataLoPtr),Y
+    CMP #&23
+    BNE b4E96
+    LDA #&77
+    STA positionRelativeToGilby
+.b4E96
+    TXA
+    AND #&04
+    BEQ b4EA6
+    LDA #&FF
+    SEC
+    SBC positionRelativeToGilby
+    ADC #&07
+    STA positionRelativeToGilby
+.b4EA6
+    LDA indexIntoUpperPlanetAttackShipsYPosArray,X
+    TAX
+    LDA upperPlanetAttackShipsYPosArray + &01,X
+    PHA
+    LDA indexIntoYPosMovementForUpperPlanetAttackShips,X
+    TAX
+    PLA
+    \ Now decide whether to move up or down.
+    CMP positionRelativeToGilby
+    BEQ NoVerticalMovementRequired
+    BMI MoveDownToGilby
+.MoveUpToGilby
+    DEC yPosMovementForUpperPlanetAttackShips,X
+    DEC yPosMovementForUpperPlanetAttackShips,X
+.MoveDownToGilby
+    INC yPosMovementForUpperPlanetAttackShips,X
+.NoVerticalMovementRequired
+    LDA indexForActiveShipsWaveData,X
+    TAX
+
+.MaybeStickyAttackShipBehaviour
+    \ Byte 22: Does the enemy have the stickiness behaviour?
+    LDY #22
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ MaybeSwitchToAlternateEnemyPattern
+
+    \ The enemy is sticky, so make it stick to the gilby.
+    CLC
+    ADC #&58
+    STA positionRelativeToGilby
+    LDA orderForUpdatingPositionOfAttackShips,X
+    TAX
+    LDA upperPlanetXPosFrameRateForAttackShip,X
+    CMP #&01
+    BNE NoHorizontalMovementRequired
+    LDA indexIntoUpperPlanetAttackShipsYPosArray,X
+    TAX
+    CLC
+    LDA upperPlanetAttackShipsMSBXPosArray + &01,X
+    BEQ b4EE9
+    SEC
+.b4EE9
+    LDA upperPlanetAttackShipsXPosArray + &01,X
+    ROR A
+    PHA
+    LDA indexIntoYPosMovementForUpperPlanetAttackShips,X
+    TAX
+    PLA
+    CMP positionRelativeToGilby
+    BMI MoveRightToGilby
+.MoveLeftToGilby
+    DEC xPosMovementForUpperPlanetAttackShip,X
+    DEC xPosMovementForUpperPlanetAttackShip,X
+.MoveRightToGilby
+    INC xPosMovementForUpperPlanetAttackShip,X
+.NoHorizontalMovementRequired
+    LDA indexForActiveShipsWaveData,X
+    TAX
+
+.MaybeSwitchToAlternateEnemyPattern
+    \ Byte 6 ($06): Usually an update rate for the attack ships.
+    LDY #&06
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ EarlyReturnFromAttackShipBehaviour
+
+    DEC rateForSwitchingToAlternateEnemy,X
+    BNE EarlyReturnFromAttackShipBehaviour
+
+    \ Byte 6 ($06): Usually an update rate for the attack ships.
+    LDA (currentShipWaveDataLoPtr),Y
+    STA rateForSwitchingToAlternateEnemy,X
+
+    \ Push the current ship's position data onto the stack.
+    TXA
+    PHA
+    LDY indexIntoUpperPlanetAttackShipXPosAndYPosArray,X
+    LDA upperPlanetAttackShipsXPosArray + &01,Y
+    PHA
+    LDA upperPlanetAttackShipsMSBXPosArray + &01,Y
+    PHA
+    LDA upperPlanetAttackShipsYPosArray + &01,Y
+    PHA
+
+    \ Are we on the top or bottom planet?
+    TXA
+    AND #&08
+    BNE LowerPlanetAttackShipBehaviour
+
+    \ We're on the upper planet.
+    LDX #&02
+.ProcessAttackShipBehaviour
+    JSR SetXToIndexOfShipThatNeedsReplacing
+    BEQ ResetAndReturnFromAttackShipBehaviour
+
+    \ Pop the current ship's position data from the stack and
+    \ populate it into the new ship's position.
+    LDY indexIntoUpperPlanetAttackShipXPosAndYPosArray,X
+    PLA
+    STA upperPlanetAttackShipsYPosArray + &01,Y
+    PLA
+    BEQ MSBXPosOffsetIzZero
+
+    LDA attackShipsMSBXPosOffsetArray + &01,X
+.MSBXPosOffsetIzZero
+    STA upperPlanetAttackShipsMSBXPosArray + &01,Y
+    PLA
+    STA upperPlanetAttackShipsXPosArray + &01,Y
+    PLA
+
+    \ Byte 7 of Wave Data gets loaded now. Bytes 7 and 8
+    \ contain the hi/lo ptrs to the alternate enemy data.
+    LDY #&07
+    JMP UpdateWaveDataPointersForCurrentEnemy
+
+.LowerPlanetAttackShipBehaviour
+    LDX #&08
+    BNE ProcessAttackShipBehaviour
+
+.ResetAndReturnFromAttackShipBehaviour
+    PLA
+    PLA
+    PLA
+    PLA
+    TAX
+
+.EarlyReturnFromAttackShipBehaviour
+    RTS
+
+.EarlyReturnFromAttackShipsPosition
+    RTS
+
+.setToZeroIfOnUpperPlanet
+    EQUB &00
+.currentAttackShipXPos
+    EQUB &00
+.currentAttackShipYPos
+    EQUB &00, &00
+    \-------------------------------------------------------
+    \ UpdateAttackShipsPosition
+    \-------------------------------------------------------
+.UpdateAttackShipsPosition
+    LDA setToZeroIfOnUpperPlanet
+    TAY
+    AND #&08 \ Checks if we're on the lower planet.
+    BEQ DontAdjustForLowerPlanet
+
+    \ Decrement Y twice if setToZeroIfOnUpperPlanet has an $08.
+    \ i.e. we are on the lower planet.
+    DEY
+    DEY
+
+.DontAdjustForLowerPlanet
+    LDA upperPlanetAttackShipsMSBXPosArray + &01,Y
+    BMI b4F89
+    LDY setToZeroIfOnUpperPlanet
+    LDA upperPlanetAttackShipsMSBXPosArray + &01,Y
+    CLC
+    BEQ b4F74
+    SEC
+.b4F74
+    LDA upperPlanetAttackShipsXPosArray + &01,Y
+    ROR A
+    STA currentAttackShipXPos
+    LDA upperPlanetAttackShipsYPosArray + &01,Y
+    STA currentAttackShipYPos
+    LDA #&00
+    STA nextShipOffset
+    JSR UpdateAttackShipsMSBXPosition
+.b4F89
+    LDA upperPlanetAttackShipsMSBXPosArray + &02,Y
+    BMI EarlyReturnFromAttackShipsPosition
+    CLC
+    BEQ b4F92
+    SEC
+.b4F92
+    LDA upperPlanetAttackShipsXPosArray + &02,Y
+    ROR A
+    STA currentAttackShipXPos
+    LDA upperPlanetAttackShipsYPosArray + &02,Y
+    STA currentAttackShipYPos
+    LDA #&01
+    STA nextShipOffset
+    \ Falls through
+
+    \-------------------------------------------------------
+    \ UpdateAttackShipsMSBXPosition
+    \-------------------------------------------------------
+.UpdateAttackShipsMSBXPosition
+    TYA
+    TAX
+    INX
+    INX
+
+.UpdateAttackShipsMSBXPositionLoop
+    STX tempLoPtr3
+    LDA indexIntoAttackWaveDataHiPtrArray,X
+    TAX
+    LDA activeShipsWaveDataHiPtrArray,X
+    BNE b4FB6
+    JMP SkipRestofMXBPositionUpdates
+
+.b4FB6
+    LDX tempLoPtr3
+    CLC
+    LDA upperPlanetAttackShipsMSBXPosArray + &01,X
+    BEQ b4FBF
+    SEC
+.b4FBF
+    LDA upperPlanetAttackShipsXPosArray + &01,X
+    ROR A
+    SEC
+    SBC currentAttackShipXPos
+    BPL b4FCB
+    EOR #&FF
+.b4FCB
+    CMP #&08
+    BMI b4FD2
+    JMP SkipRestofMXBPositionUpdates
+
+.b4FD2
+    LDA upperPlanetAttackShipsYPosArray + &01,X
+    SEC
+    SBC currentAttackShipYPos
+    BPL b4FDD
+    EOR #&FF
+.b4FDD
+    CMP #&10
+    BMI b4FE4
+    JMP SkipRestofMXBPositionUpdates
+
+.b4FE4
+    LDA indexIntoAttackWaveDataHiPtrArray,X
+    TAX
+    LDA activeShipsWaveDataLoPtrArray,X
+    STA currentShipWaveDataLoPtr
+    LDA activeShipsWaveDataHiPtrArray,X
+    STA currentShipWaveDataHiPtr
+    STY tempVarStorage
+
+    \ Byte 29: Load the explosion animation for the enemy.
+    LDY #29
+    LDA (currentShipWaveDataLoPtr),Y
+    LDY tempVarStorage
+    CMP #&00
+    BEQ SkipRestofMXBPositionUpdates
+
+    \ Bullet hit an attack ship
+    LDA #&FF
+    STA shipsThatHaveBeenHitByABullet,X
+    TYA
+    PHA
+    CLC
+    ADC nextShipOffset
+    TAY
+    LDX tempLoPtr3
+    TYA
+    AND #&08
+    BEQ b5013
+    DEY
+    DEY
+.b5013
+    LDA #&FF
+    STA upperPlanetAttackShipsMSBXPosArray + &01,Y
+    PLA
+    TAY
+    RTS
+
+.SkipRestofMXBPositionUpdates
+    LDX tempLoPtr3
+    INX
+    CPX #&06
+    BEQ CollisionReturnEarly
+    CPX #&0E
+    BEQ CollisionReturnEarly
+    JMP UpdateAttackShipsMSBXPositionLoop
+
+.CollisionReturnEarly
+    RTS
+
+    \-------------------------------------------------------
+    \ DetectAttackShipCollisionWithGilby
+    \-------------------------------------------------------
+.DetectAttackShipCollisionWithGilby
+    LDY #&00
+    LDA levelEntrySequenceActive
+    BNE CollisionReturnEarly
+    LDA attractModeCountdown
+    BNE CollisionReturnEarly
+
+    LDA setToZeroIfOnUpperPlanet
+    BEQ b503C
+
+    \ Incrememnt Y if on lower planet.
+    INY
+
+.b503C
+    LDX setToZeroIfOnUpperPlanet
+    \ X is now $00 if on upper planet, $08 if on lower planet.
+    INX
+    INX
+    \ X is now $02 if on upper planet, $10 if on lower planet.
+
+.CheckCollisionsLoop
+    CLC
+    LDA upperPlanetAttackShipsMSBXPosArray + &01,X
+    BEQ b5048
+    SEC
+.b5048
+    LDA upperPlanetAttackShipsXPosArray + &01,X
+    ROR A
+    SEC
+    SBC #&58
+    BPL b5053
+    EOR #&FF
+.b5053
+    CMP #&08
+    BMI b505A
+    JMP GoToNextShip
+
+.b505A
+    LDA upperPlanetAttackShipsYPosArray + &01,X
+    SEC
+    \ Y is set to $01 above if we are on the lower planet, so this
+    \ will reference gilbyVerticalPositionLowerPlanet.
+    SBC gilbyVerticalPositionUpperPlanet,Y
+    BPL b5065
+    EOR #&FF
+.b5065
+    CMP #&08
+    BMI b506C
+    JMP GoToNextShip
+
+tempXStorage = tempLoPtr3
+.b506C
+    STX tempXStorage
+    LDA indexIntoAttackWaveDataHiPtrArray,X
+    TAX
+    LDA #&FF
+    STA shipHasAlreadyBeenHitByGilby,X
+    LDX tempXStorage
+
+.GoToNextShip
+    INX
+    CPX #&06
+    BEQ ExitRTS
+    CPX #&0E
+    BEQ ExitRTS
+    JMP CheckCollisionsLoop
+
+.ExitRTS
+    RTS
+\ ---- C64 iridisalpha.asm lines 7159-7162
+.PutProceduralByteInAccumulatorRegister
+randomIntToIncrement = P%+&01
+    LDA randomPlanetData
+    INC randomIntToIncrement
+    RTS
+\ ---- C64 iridisalpha.asm lines 5460-5510
+.colorsForAttackShips
+.backgroundColorsForPlanets
+    EQUB BLACK, WHITE, RED, CYAN, PURPLE, GREEN, BLUE, YELLOW
+    EQUB ORANGE, BROWN, LTRED, GRAY1, GRAY2, LTGREEN, LTBLUE, GRAY3
+.unusedByte1
+    EQUB &04
+.unusedByte2
+    EQUB &05
+    EQUB &00
+
+upperPlanetAttackShipsXPosArray = P%-&01
+.upperPlanetGilbyBulletXPos
+    EQUB &A8
+.upperPlanetAttackShip2XPos
+    EQUB &A0, &98, &90, &88, &80, &00
+
+lowerPlanetAttackShipsXPosArray = P%-&01
+.lowerPlanetAttackShip1XPos
+    EQUB &00
+.lowerPlanetAttackShip2XPos
+    EQUB &B8
+.lowerPlanetAttackShip3XPos
+    EQUB &C0, &C8, &D0, &D8, &E0
+
+upperPlanetAttackShipsSpriteValueArray = P%-&01
+.upperPlanetGilbyBulletSpriteValue
+    EQUB &D3
+.upperPlanetAttackShip2SpriteValue
+    EQUB &D3
+.upperPlanetAttackShip3SpriteValue
+    EQUB &D3, &D3, &D3, &D3
+
+lowerPlanetAttackShipsSpriteValueArray = P%-&01
+.lowerPlanetGilbyBulletSpriteValue
+    EQUB &E6
+.lowerPlanetAttackShip2SpriteValue
+    EQUB &E6
+.lowerPlanetAttackShip3SpriteValue
+    EQUB &E6, &E6, &E6, &E6
+
+upperPlanetAttackShipsMSBXPosArray = P%-&01
+.upperPlanetGilbyBulletMSBXPosValue
+    EQUB &00
+.upperPlanetAttackShip2MSBXPosValue
+    EQUB &00, &00, &00, &00, &00
+
+    EQUB &FF
+lowerPlanetAttackShipsMSBXPosArray = P%-&01
+.lowerPlanetGilbyBulletMSBXPosValue
+    EQUB &FF
+.lowerPlanetAttackShip2MSBXPosValue
+    EQUB &00
+.lowerPlanetAttackSHip3MSBXPosValue
+    EQUB &00, &00, &00, &00
+
+.upperPlanetAttackShipsColorArray
+    EQUB &00
+.upperPlanetGilbyBulletColor
+    EQUB &02, &08, &07, &05, &0E
+.lowerPlanetAttackShipsColorArray
+    EQUB &04
+.lowerPlanetGilbyBulletColor
+    EQUB &02, &08, &07, &05, &0E
+    EQUB &04
+
+upperPlanetAttackShipsYPosArray = P%-&01
+.upperPlanetGilbyBulletYPos
+    EQUB &3D
+.upperPlanetAttackShip2YPos
+    EQUB &3D, &3D, &3D, &3D, &3D
+.upperPlanetAttackShip3YPos
+    EQUB &00, &00
+
+lowerPlanetAttackShipsYPosArray = P%-&01
+.lowerPlanetGilbyBulletYPos
+    EQUB &CA
+.lowerPlanetAttackShip2YPos
+    EQUB &CA, &CA, &CA, &CA, &CA
+
+\ ---- C64 iridisalpha.asm lines 5992-5997
+
+.attackShipsXPosArray
+    EQUB &FD, &FB, &F7, &EF, &DF, &BF
+attackShipsMSBXPosOffsetArray = P%-&01
+.gilbyBulletMSBXPosOffset
+    EQUB &02
+.attackShip2MSBXPosOffsetArray
+    EQUB &04, &08, &10, &20, &40, &02, &04, &08
+    EQUB &10, &20, &40
+\ ---- C64 iridisalpha.asm lines 7817-8088
+.bulletDirectionArray
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+.bulletFrameRate
+    EQUB &01
+    \-------------------------------------------------------
+    \ ProcessFireButtonPressed
+    \-------------------------------------------------------
+.ProcessFireButtonPressed
+    \ Check if fire pressed
+    LDA joystickInput
+    AND #&10
+    BEQ b767E
+
+    \ Fire not pressed
+    LDA #&01
+    STA bulletFrameRate
+.b767D
+    RTS
+
+    \Fire has been pressed
+.b767E
+    LDX #&00
+    LDA upperPlanetGilbyBulletMSBXPosValue,X
+    BMI b76A8
+    LDX #&06
+    LDA upperPlanetGilbyBulletMSBXPosValue,X
+    BMI b76A8
+    LDX #&01
+    DEC bulletFrameRate
+    BNE b767D
+    LDA #&06
+    STA bulletFrameRate
+    LDA upperPlanetGilbyBulletMSBXPosValue,X
+    BPL b76A0
+    JSR b76A8
+.b76A0
+    LDX #&07
+    LDA upperPlanetGilbyBulletMSBXPosValue,X
+    BMI b76A8
+    RTS
+
+    \ X is always zero in here?
+.b76A8
+    LDA #&B5
+    STA upperPlanetGilbyBulletXPos,X
+    LDA #&00
+    STA upperPlanetGilbyBulletMSBXPosValue,X
+    LDA gilbyVerticalPositionUpperPlanet
+    CLC
+    ADC #&04
+    STA upperPlanetGilbyBulletYPos,X
+    LDA #&E7 \ Gilby's ground based bullet
+    STA upperPlanetGilbyBulletSpriteValue,X
+    LDA currentGilbySpeed
+    EOR #&FF
+    STA bulletDirectionArray,X
+    INC bulletDirectionArray,X
+    LDA #&FA
+    STA upperPlanetGilbyBulletNextYPosArray,X
+
+    LDA soundEffectInProgress
+    BNE b76DF
+
+    LDA #LO(bulletSoundEffect)
+    STA secondarySoundEffectLoPtr
+    LDA #HI(bulletSoundEffect)
+    STA secondarySoundEffectHiPtr
+
+.b76DF
+    LDA gilbyCurrentState
+    CMP #AIRBORNE
+    BNE b7717
+
+    \ The gilby is in the air
+    LDA soundEffectInProgress
+    BNE b76F8
+    JSR ResetRepetitionForSecondarySoundEffect
+    LDA #LO(airborneBulletSoundEffect)
+    STA secondarySoundEffectLoPtr
+    LDA #HI(airborneBulletSoundEffect)
+    STA secondarySoundEffectHiPtr
+
+.b76F8
+    LDA gilbyVerticalPositionUpperPlanet
+    CLC
+    ADC #&06
+    STA upperPlanetGilbyBulletYPos,X
+    LDA #&B1
+    STA upperPlanetGilbyBulletXPos,X
+    LDA #&EC \ Gilby's in-flight bullet
+    STA upperPlanetGilbyBulletSpriteValue,X
+
+    LDA currentGilbySprite
+    CMP #GILBY_AIRBORNE_LEFT
+    BNE b7718
+
+    \ Gilby is left-facing.
+    LDA #&F5
+    STA bulletDirectionArray,X
+.b7717
+    RTS
+
+.b7718
+    CMP #GILBY_AIRBORNE_RIGHT
+    BNE b7722
+
+    \ Gilby is right-facing.
+    LDA #&0B
+    STA bulletDirectionArray,X
+    RTS
+
+    \ Gilby is ground-based?
+.b7722
+    LDA #&FF
+    STA upperPlanetGilbyBulletMSBXPosValue,X
+    JMP ResetUpperPlanetBullet
+    \Returns
+
+    \-------------------------------------------------------
+    \ CheckBulletPositions
+    \-------------------------------------------------------
+.CheckBulletPositions
+    LDA #&00
+    STA currentMSBXPosOffset
+    STA bulletOffsetRate
+    LDA pauseModeSelected
+    BEQ b7736
+    RTS
+
+.b7736
+    LDA bulletDirectionArray,X
+    BEQ b776F
+    BPL b7741
+    LDA #&FF
+    STA bulletOffsetRate
+.b7741
+    LDA upperPlanetGilbyBulletMSBXPosValue,X
+    BEQ b7748
+    INC currentMSBXPosOffset
+.b7748
+    LDA upperPlanetGilbyBulletXPos,X
+    CLC
+    ADC bulletDirectionArray,X
+    STA upperPlanetGilbyBulletXPos,X
+    LDA currentMSBXPosOffset
+    ADC bulletOffsetRate
+    STA currentMSBXPosOffset
+    LDA currentMSBXPosOffset
+    AND #&01
+    BEQ b7761
+    LDA gilbyBulletMSBXPosOffset,X
+.b7761
+    STA upperPlanetGilbyBulletMSBXPosValue,X
+    BEQ b7770
+    LDA upperPlanetGilbyBulletXPos,X
+    AND #&F0
+    CMP #&30
+    BEQ b7777
+.b776F
+    RTS
+
+.b7770
+    LDA upperPlanetGilbyBulletXPos,X
+    AND #&F0
+    BNE b776F
+.b7777
+    LDA #&FF
+    STA upperPlanetGilbyBulletMSBXPosValue,X
+    PLA
+    PLA
+    JSR ResetUpperPlanetBullet
+    JMP UpdateBulletSpriteAndReturnIfRequired
+
+.upperPlanetGilbyBulletNextYPosArray
+    EQUB &00, &00, &00, &00, &00, &00, &00, &00
+    \-------------------------------------------------------
+    \ UpdateBulletPositions
+    \-------------------------------------------------------
+.UpdateBulletPositions
+    LDX #&00
+    LDA gilbyHasJustDied
+    BEQ UpdateNextBullet
+.UpdateBulletReturnEarly
+    RTS
+
+.UpdateNextBullet
+    LDA levelEntrySequenceActive
+    BNE UpdateBulletReturnEarly
+    LDA upperPlanetGilbyBulletMSBXPosValue,X
+    CMP #&FF
+    BEQ b77A9
+    JSR UpdateUpperPlanetBulletPosition
+    JSR CheckBulletPositions
+    JMP UpdateBulletSpriteAndReturnIfRequired
+
+.b77A9
+    LDA #BLANK_SPRITE
+    STA upperPlanetGilbyBulletSpriteValue,X
+    \-------------------------------------------------------
+    \ UpdateBulletSpriteAndReturnIfRequired
+    \-------------------------------------------------------
+.UpdateBulletSpriteAndReturnIfRequired
+    INX
+    CPX #&08
+    BEQ JumpToUpdateBulletSpriteAndReturn
+    CPX #&02
+    BNE UpdateNextBullet
+    LDX #&06
+    JMP UpdateNextBullet
+
+.JumpToUpdateBulletSpriteAndReturn
+    JMP UpdateBulletSpriteAndReturn
+
+.upperPlanetBulletYPosUpdateCounterArray
+    EQUB &03, &03, &03, &03, &03, &03, &03, &03
+    \-------------------------------------------------------
+    \ UpdateUpperPlanetBulletPosition
+    \-------------------------------------------------------
+.UpdateUpperPlanetBulletPosition
+    LDA upperPlanetGilbyBulletSpriteValue,X
+    CMP #LASER_BULLET
+    BEQ ReturnEarlyFromBullet
+
+    \ There's a bullet to update.
+    LDA upperPlanetGilbyBulletYPos,X
+    CLC
+    ADC upperPlanetGilbyBulletNextYPosArray,X
+    STA upperPlanetGilbyBulletYPos,X
+    DEC upperPlanetBulletYPosUpdateCounterArray,X
+    BNE b77E5
+    LDA #&03
+    STA upperPlanetBulletYPosUpdateCounterArray,X
+    INC upperPlanetGilbyBulletNextYPosArray,X
+.b77E5
+    LDA upperPlanetGilbyBulletYPos,X
+    AND #&F8
+    CMP #&78
+    BEQ b77F2
+    CMP #&88
+    BNE ReturnEarlyFromBullet
+.b77F2
+    LDA #&FF
+    STA upperPlanetGilbyBulletMSBXPosValue,X
+    JSR ResetUpperPlanetBullet
+    PLA
+    PLA
+    JMP UpdateBulletSpriteAndReturnIfRequired
+
+    \-------------------------------------------------------
+    \ ResetUpperPlanetBullet
+    \-------------------------------------------------------
+.ResetUpperPlanetBullet
+    LDA #&F0
+    STA upperPlanetGilbyBulletSpriteValue,X
+    LDA #&FF
+    STA upperPlanetGilbyBulletXPos,X
+    LDA #&00
+    STA upperPlanetGilbyBulletYPos,X
+.ReturnEarlyFromBullet
+    RTS
+
+    \-------------------------------------------------------
+    \ UpdateBulletSpriteAndReturn
+    \-------------------------------------------------------
+.UpdateBulletSpriteAndReturn
+    LDX #&00
+.b7811
+    LDA #&FF
+    SEC
+    SBC upperPlanetAttackShip3YPos,X
+    ADC #&17
+    STA lowerPlanetGilbyBulletYPos,X
+    LDA lowerPlanetAttackShipsXPosArray,X
+    EOR #&FF
+    STA bulletOffsetRate
+    LDA lowerPlanetAttackShipsMSBXPosArray,X
+    BEQ b782A
+    LDA #&01
+.b782A
+    EOR #&FF
+    STA currentMSBXPosOffset
+    INC currentMSBXPosOffset
+    LDA #&6F
+    CLC
+    ADC bulletOffsetRate
+    STA lowerPlanetAttackShip2XPos,X
+    LDA currentMSBXPosOffset
+    ADC #&00
+    AND #&01
+    STA currentMSBXPosOffset
+    BEQ b7845
+    LDA gilbyBulletMSBXPosOffset,X
+.b7845
+    STA lowerPlanetAttackShip2MSBXPosValue,X
+    INX
+    CPX #&02
+    BNE b7811
+    RTS
+\ ---- C64 iridisalpha.asm lines 8697-8962
+.ResetRepetitionForPrimarySoundEffect
+    LDA #&00
+    STA repetitionsForPrimarySoundEffect
+    RTS
+
+    \-------------------------------------------------------
+    \ ResetRepetitionForSecondarySoundEffect
+    \-------------------------------------------------------
+.ResetRepetitionForSecondarySoundEffect
+    LDA #&00
+    STA repetitionsForSecondarySoundEffect
+.b7C96
+    RTS
+
+    \-------------------------------------------------------
+    \ UpdateAndAnimateAttackShips
+    \-------------------------------------------------------
+.UpdateAndAnimateAttackShips
+    LDX #&04
+    LDA gilbyHasJustDied
+    BNE b7C96
+    LDA levelEntrySequenceActive
+    BNE b7C96
+.b7CA3
+    LDA upperPlanetAttackShip2MSBXPosValue,X
+    BMI b7CC2
+    LDA upperPlanetAttackShip2XPos,X
+    LDY currentGilbySpeed
+    BMI b7CF0
+    CLC
+    ADC currentGilbySpeed
+    STA upperPlanetAttackShip2XPos,X
+    BCC b7CC2
+
+.j7CB9
+    LDA upperPlanetAttackShip2MSBXPosValue,X
+    EOR attackShip2MSBXPosOffsetArray,X
+    STA upperPlanetAttackShip2MSBXPosValue,X
+.b7CC2
+    LDA lowerPlanetAttackSHip3MSBXPosValue,X
+    BMI b7CE1
+    LDA lowerPlanetAttackShip3XPos,X
+    LDY currentGilbySpeed
+    BMI b7D07
+    SEC
+    SBC currentGilbySpeed
+    STA lowerPlanetAttackShip3XPos,X
+    BCS b7CE1
+
+.j7CD8
+    LDA lowerPlanetAttackSHip3MSBXPosValue,X
+    EOR attackShip2MSBXPosOffsetArray,X
+    STA lowerPlanetAttackSHip3MSBXPosValue,X
+.b7CE1
+    LDA pauseModeSelected
+    BNE b7CE9
+    JSR UpdateAttackShipsXAndYPositions
+.b7CE9
+    JSR AnimateAttackShipSprites
+    DEX
+    BNE b7CA3
+    RTS
+
+.b7CF0
+    PHA
+    TYA
+    EOR #&FF
+    STA attackShipOffsetRate
+    INC attackShipOffsetRate
+    PLA
+    SEC
+    SBC attackShipOffsetRate
+    STA upperPlanetAttackShip2XPos,X
+    BCS b7CC2
+    JMP j7CB9
+
+.b7D07
+    PHA
+    TYA
+    EOR #&FF
+    STA attackShipOffsetRate
+    INC attackShipOffsetRate
+    PLA
+    CLC
+    ADC attackShipOffsetRate
+    STA lowerPlanetAttackShip3XPos,X
+    BCC b7CE1
+    JMP j7CD8
+
+.attackShipOffsetRate
+    EQUB &10
+.upperPlanetInitialXPosFrameRateForAttackShip
+    EQUB &01, &01, &01, &01
+.lowerPlanetInitialXPosFrameRateForAttackShip
+    EQUB &01, &01, &01, &01
+.upperPlanetXPosFrameRateForAttackShip
+    EQUB &01, &01, &01, &01
+.lowerPlanetXPosFrameRateForAttackShip
+    EQUB &01, &01, &01, &01
+.upperPlanetInitialYPosFrameRateForAttackShips
+    EQUB &01, &01, &01, &01
+.lowerPlanetInitialYPosFrameRateForAttackShips
+    EQUB &01, &01, &01, &01
+.upperPlanetYPosFrameRateForAttackShips
+    EQUB &01, &01, &01, &01
+.lowerPlanetYPosFrameRateForAttackShips
+    EQUB &01, &01, &01, &01
+
+    \-------------------------------------------------------
+    \ UpdateAttackShipsXAndYPositions
+    \-------------------------------------------------------
+.UpdateAttackShipsXAndYPositions
+    DEC upperPlanetYPosFrameRateForAttackShips - &01,X
+    BNE b7D79
+    LDA upperPlanetInitialYPosFrameRateForAttackShips - &01,X
+    STA upperPlanetYPosFrameRateForAttackShips - &01,X
+    LDA yPosMovementForUpperPlanetAttackShips - &01,X
+    CLC
+    ADC upperPlanetAttackShip2YPos,X
+    STA upperPlanetAttackShip2YPos,X
+    AND #&F0
+    CMP #&70
+    BEQ b7D6A
+    CMP #&00
+    BNE b7D79
+    LDA #&10
+    STA upperPlanetAttackShip2YPos,X
+    LDA #&01
+    STA hasReachedSecondWaveAttackShips + &01,X
+    BNE b7D74
+.b7D6A
+    LDA #&6D
+    STA upperPlanetAttackShip2YPos,X
+    LDA #&01
+    STA hasReachedThirdWaveAttackShips + &01,X
+.b7D74
+    LDA #&00
+    STA yPosMovementForUpperPlanetAttackShips - &01,X
+.b7D79
+    DEC lowerPlanetYPosFrameRateForAttackShips - &01,X
+    BNE b7DB4
+    LDA lowerPlanetInitialYPosFrameRateForAttackShips - &01,X
+    STA lowerPlanetYPosFrameRateForAttackShips - &01,X
+    LDA yPosMovementForLowerPlanetAttackShips - &01,X
+    CLC
+    ADC lowerPlanetAttackShip2YPos,X
+    STA lowerPlanetAttackShip2YPos,X
+    AND #&F0
+    BEQ b7DA5
+    LDA lowerPlanetAttackShip2YPos,X
+    CMP #&99
+    BPL b7DB4
+    LDA #&99
+    STA lowerPlanetAttackShip2YPos,X
+    LDA #&01
+    STA hasReachedThirdWaveAttackShips +&07,X
+    BNE b7DAF
+.b7DA5
+    LDA #&FF
+    STA lowerPlanetAttackShip2YPos,X
+    LDA #&01
+    STA hasReachedSecondWaveAttackShips + &07,X
+.b7DAF
+    LDA #&00
+    STA yPosMovementForLowerPlanetAttackShips - &01,X
+.b7DB4
+    DEC upperPlanetXPosFrameRateForAttackShip - &01,X
+    BNE DecrementXPosFrameRateLowerPlanet
+
+    LDA upperPlanetInitialXPosFrameRateForAttackShip - &01,X
+    STA upperPlanetXPosFrameRateForAttackShip - &01,X
+
+    LDA xPosMovementForUpperPlanetAttackShip - &01,X
+    BMI UpperBitSetOnXPosMovement
+
+    CLC
+    ADC upperPlanetAttackShip2XPos,X
+    STA upperPlanetAttackShip2XPos,X
+    BCC DecrementXPosFrameRateLowerPlanet
+    LDA upperPlanetAttackShip2MSBXPosValue,X
+    EOR attackShip2MSBXPosOffsetArray,X
+    STA upperPlanetAttackShip2MSBXPosValue,X
+    JMP DecrementXPosFrameRateLowerPlanet
+
+.UpperBitSetOnXPosMovement
+    \ This creates a decelerating effect on the attack ship's movement.
+    \ Used by the licker ship wave in planet 1 for example.
+    EOR #&FF
+    STA attackShipOffsetRate
+    INC attackShipOffsetRate
+    LDA upperPlanetAttackShip2XPos,X
+    SEC
+    SBC attackShipOffsetRate
+    STA upperPlanetAttackShip2XPos,X
+    BCS DecrementXPosFrameRateLowerPlanet
+
+    LDA upperPlanetAttackShip2MSBXPosValue,X
+    EOR attackShip2MSBXPosOffsetArray,X
+    STA upperPlanetAttackShip2MSBXPosValue,X
+
+.DecrementXPosFrameRateLowerPlanet
+    DEC lowerPlanetXPosFrameRateForAttackShip - &01,X
+    BNE ReturnFromUpdateXYPositions
+
+    LDA lowerPlanetInitialXPosFrameRateForAttackShip - &01,X
+    STA lowerPlanetXPosFrameRateForAttackShip - &01,X
+    LDA xPosMovementForLowerPlanetAttackShip - &01,X
+    BMI UpperBitSetOnXPosMovementLowerPlanet
+
+    CLC
+    ADC lowerPlanetAttackShip3XPos,X
+    STA lowerPlanetAttackShip3XPos,X
+    BCC ReturnFromUpdateXYPositions
+    LDA lowerPlanetAttackSHip3MSBXPosValue,X
+    EOR attackShip2MSBXPosOffsetArray,X
+    STA lowerPlanetAttackSHip3MSBXPosValue,X
+    JMP ReturnFromUpdateXYPositions
+
+.UpperBitSetOnXPosMovementLowerPlanet
+    EOR #&FF
+    STA attackShipOffsetRate
+    INC attackShipOffsetRate
+    LDA lowerPlanetAttackShip3XPos,X
+    SEC
+    SBC attackShipOffsetRate
+    STA lowerPlanetAttackShip3XPos,X
+    BCS ReturnFromUpdateXYPositions
+    LDA lowerPlanetAttackSHip3MSBXPosValue,X
+    EOR attackShip2MSBXPosOffsetArray,X
+    STA lowerPlanetAttackSHip3MSBXPosValue,X
+
+.ReturnFromUpdateXYPositions
+    RTS
+
+.xPosMovementForUpperPlanetAttackShip
+    EQUB &06, &06, &06, &06
+.xPosMovementForLowerPlanetAttackShip
+    EQUB &06, &06, &06, &06
+.yPosMovementForUpperPlanetAttackShips
+    EQUB &FF, &FF, &FF, &FF
+.yPosMovementForLowerPlanetAttackShips
+    EQUB &00, &00, &01, &01
+.upperPlanetAttackShipSpritesLoadedFromBackingData
+    EQUB EXPLOSION_START, EXPLOSION_START, EXPLOSION_START, EXPLOSION_START
+.lowerPlanetAttackShipSpritesLoadedFromBackingData
+    EQUB EXPLOSION_START, EXPLOSION_START, EXPLOSION_START, EXPLOSION_START
+.upperPlanetAttackShipSpriteAnimationEnd
+    EQUB BLANK_SPRITE, BLANK_SPRITE, BLANK_SPRITE, BLANK_SPRITE
+.lowerPlanetAttackShipSpriteAnimationEnd
+    EQUB BLANK_SPRITE, BLANK_SPRITE, BLANK_SPRITE, BLANK_SPRITE
+.upperPlanetAttackShipAnimationFrameRate
+    EQUB &01, &01, &01, &01
+.lowerPlanetAttackShipAnimationFrameRate
+    EQUB &01, &01, &01, &01
+.upperPlanetAttackShipInitialFrameRate
+    EQUB &03, &03, &03, &03
+.lowerPlanetAttackShipInitialFrameRate
+    EQUB &03, &03, &03, &03
+    \-------------------------------------------------------
+    \ AnimateAttackShipSprites
+    \-------------------------------------------------------
+.AnimateAttackShipSprites
+    LDA pauseModeSelected
+    BEQ AnimateUpperPlanetAttackShips
+    RTS
+
+.AnimateUpperPlanetAttackShips
+    DEC upperPlanetAttackShipAnimationFrameRate - &01,X
+    BNE AnimateLowerPlanetAttackShips
+
+    LDA upperPlanetAttackShipInitialFrameRate - &01,X
+    STA upperPlanetAttackShipAnimationFrameRate - &01,X
+    INC upperPlanetAttackShip2SpriteValue,X
+    LDA upperPlanetAttackShip2SpriteValue,X
+
+    \ Reached the end of the animation?
+    CMP upperPlanetAttackShipSpriteAnimationEnd - &01,X
+    BNE AnimateLowerPlanetAttackShips
+
+    \ Reset the animation sprite back to the start.
+    LDA upperPlanetAttackShipSpritesLoadedFromBackingData - &01,X
+    STA upperPlanetAttackShip2SpriteValue,X
+
+.AnimateLowerPlanetAttackShips
+    DEC lowerPlanetAttackShipAnimationFrameRate - &01,X
+    BNE DontAnimateLowerPlanetAttackShip
+
+    LDA lowerPlanetAttackShipInitialFrameRate - &01,X
+    STA lowerPlanetAttackShipAnimationFrameRate - &01,X
+    INC lowerPlanetAttackShip2SpriteValue,X
+    LDA lowerPlanetAttackShip2SpriteValue,X
+
+    \ Reached the end of the animation?
+    CMP lowerPlanetAttackShipSpriteAnimationEnd - &01,X
+    BNE DontAnimateLowerPlanetAttackShip
+
+    \ Reset the animation sprite back to the start.
+    LDA lowerPlanetAttackShipSpritesLoadedFromBackingData - &01,X
+    STA lowerPlanetAttackShip2SpriteValue,X
+.DontAnimateLowerPlanetAttackShip
+    RTS
+
+\ ---- C64 iridisalpha.asm lines 3636-3652
+.CalculatePointsForByte2
+    LDX lastRegisteredScoringRate
+    BNE b573C
+    TXA
+    RTS
+
+.b573C
+    CPX #&01
+    BEQ b5744
+    ASL A
+    DEX
+    BNE b573C
+
+.b5744
+    CLC
+    ASL A
+    PHA
+    PHP
+    LDA #&00
+    PLP
+    ADC #&00
+    STA pointsToAddToPointsEarnedByte2
+    PLA
+    RTS
+\ ---- C64 iridisalpha.asm lines 3737-3747
+.AugmentAmountToDecreaseEnergyByBountiesEarned
+    STY tempStorageForYRegister
+    LDY bonusBountiesEarned
+    CLC
+    ADC amountToDecreaseEnergyByOffsetArray,Y
+    LDY tempStorageForYRegister
+    RTS
+
+.tempStorageForYRegister
+    EQUB &23
+.amountToDecreaseEnergyByOffsetArray
+    EQUB &00, &0A, &14, &1E, &28, &32, &3C, &46
+    EQUB &50
+
+
+.waves_end
+SAVE "WAVES", waves_start, waves_end

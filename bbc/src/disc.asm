@@ -8,5 +8,7 @@ INCLUDE "bbc/src/scroll.asm"
 CLEAR &1900, &3000
 INCLUDE "bbc/src/slice.asm"
 INCLUDE "build/sprites.asm"
+CLEAR WAVES_ORG, SPRITE4_ORG
+INCLUDE "bbc/src/waves.asm"
 PUTFILE "build/planet1.bin", "PLANET1", &8000
 PUTTEXT "build/boot.txt", "!BOOT", 0

@@ -145,6 +145,10 @@ ENDMACRO
 \ The joystick handlers for each state
 .gilby_joystick
 {
+    \ every state handler starts with ProcessFireButtonPressed (waves.asm)
+    LDA joy : EOR #&FF : STA joystickInput
+    LDA g_y : STA gilbyVerticalPositionUpperPlanet
+    JSR ProcessFireButtonPressed
     LDA g_state
     CMP #G_STAND : BNE not_stand
     JMP standing

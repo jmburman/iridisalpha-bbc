@@ -64,6 +64,7 @@ let loopT = null, phaseT = null, phaseName = null;
 const countNames = (process.env.COUNT || "").split(",").filter(Boolean);
 const countAddrs = new Map(Object.entries(labels).filter(([a, n]) => countNames.includes(n)).map(([a, n]) => [+a, n]));
 let counts = {}, worstCounts = {};
+let framePhases = {}, worstFrame = {};
 const byStart = new Map(checkpoints.map((c) => [c.start, c]));
 const byEnd = new Map(checkpoints.map((c) => [c.end, c]));
 cpu.debugInstruction.add((addr) => {
@@ -77,6 +78,7 @@ cpu.debugInstruction.add((addr) => {
         const d = (now() - phaseT) / 2000;
         const st = stats[e.name];
         if (e.name !== "FFF4" && e.start !== vsyncAddr) {
+            framePhases[e.name] = d;
             if (d > st.max) { st.max = d; worstCounts[e.name] = counts; }
             st.sum += d; st.n++;
         }
@@ -88,6 +90,8 @@ cpu.debugInstruction.add((addr) => {
     if (cn) counts[cn] = (counts[cn] || 0) + 1;
     if (addr === vsyncAddr && loopT !== null) {
         const d = (now() - loopT) / 2000;
+        if (d > work.max) worstFrame = { ...framePhases };
+        framePhases = {};
         work.max = Math.max(work.max, d); work.sum += d; work.n++;
         if (d > 19.9) work.over++;
         loopT = null;
@@ -103,10 +107,10 @@ console.log(`boot: about ${(bootFrames / 50).toFixed(1)}s`);
 
 // Scripted play: [frame, keys held]
 const script = [
-    [0, ["KeyX"]],                       // accelerate right
-    [200, ["KeyX", "Slash"]],            // dive while flying fast
-    [330, ["KeyX"]],
-    [400, ["KeyZ"]],                     // turn and go left fast
+    [0, ["KeyX", "Enter"]],              // accelerate right, firing
+    [200, ["KeyX", "Slash", "Enter"]],   // dive while flying fast
+    [330, ["KeyX", "Enter"]],
+    [400, ["KeyZ", "Enter"]],            // turn and go left fast
     [650, ["KeyZ", "Comma"]],            // climb
     [760, []],                           // coast to a stop
     [900, ["Slash"]],                    // down to the surface
@@ -135,5 +139,6 @@ for (const c of checkpoints) {
     const wc = worstCounts[c.name] && Object.keys(worstCounts[c.name]).length ? "  " + JSON.stringify(worstCounts[c.name]) : "";
     console.log(`  ${c.name.padEnd(20)} worst ${st.max.toFixed(2).padStart(6)}ms  avg ${(st.sum / st.n).toFixed(2).padStart(6)}ms${wc}`);
 }
+console.log("worst frame: " + Object.entries(worstFrame).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", "));
 if (shot) writeFileSync(shot, await s.screenshot());
 process.exit(0);
