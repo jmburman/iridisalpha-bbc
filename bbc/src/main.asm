@@ -156,4 +156,3 @@ NEXT
 .end
 
 SAVE "IRIDIS", start, end
-PUTTEXT "bbc/boot.txt", "!BOOT", 0

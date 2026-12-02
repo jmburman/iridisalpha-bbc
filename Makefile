@@ -9,7 +9,7 @@ all: $(SSD)
 
 $(SSD): bbc/src/*.asm bbc/boot.txt
 	mkdir -p build
-	$(BEEBASM) -i bbc/src/main.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
+	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
 
 clean:
 	rm -rf build
