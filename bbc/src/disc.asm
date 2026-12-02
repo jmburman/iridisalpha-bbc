@@ -5,4 +5,7 @@ CLEAR &1900, &3000
 INCLUDE "bbc/src/bench.asm"
 CLEAR &1900, &3000
 INCLUDE "bbc/src/scroll.asm"
+CLEAR &1900, &3000
+INCLUDE "bbc/src/slice.asm"
+PUTFILE "build/planet1.bin", "PLANET1", &8000
 PUTTEXT "bbc/boot.txt", "!BOOT", 0

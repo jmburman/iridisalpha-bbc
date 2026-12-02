@@ -1,13 +1,18 @@
 # Build the BBC Master version of Iridis Alpha.
 # Needs BeebAsm (https://github.com/stardot/beebasm) on PATH, or set BEEBASM=...
 BEEBASM ?= beebasm
+PYTHON ?= python3
 SSD = build/iridis.ssd
 
 .PHONY: all clean
 
 all: $(SSD)
 
-$(SSD): bbc/src/*.asm bbc/boot.txt
+build/planet1.bin: tools/make_planet.py tools/c64mem.py c64/src/graphics/planet_surface.asm c64/src/graphics/planet_textures.asm
+	mkdir -p build
+	$(PYTHON) -I tools/make_planet.py 1 $@
+
+$(SSD): bbc/src/*.asm bbc/boot.txt build/planet1.bin
 	mkdir -p build
 	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
 

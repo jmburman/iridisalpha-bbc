@@ -4,6 +4,7 @@
 \ Assemble with BeebAsm (see Makefile). Produces a bootable .ssd:
 \ SHIFT+BREAK in BeebEm (Master 128 model) runs it.
 
+{
 OSWRCH  = &FFEE
 OSNEWL  = &FFE7
 OSBYTE  = &FFF4
@@ -156,3 +157,4 @@ NEXT
 .end
 
 SAVE "IRIDIS", start, end
+}
