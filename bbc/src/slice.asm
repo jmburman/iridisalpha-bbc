@@ -1,6 +1,14 @@
 \ Iridis Alpha for the BBC Master 128
-\ Step 3: playable slice, part 1 - the real planet 1 surface, scrolling
-\ by hardware in both bands, under keyboard control.
+\ Step 3: playable slice - the real planet 1 surface, scrolling by
+\ hardware in both bands, under keyboard control, double-buffered in
+\ shadow RAM.
+\
+\ Double-buffering: main RAM and shadow RAM each hold a full screen, and
+\ each keeps its own scroll position (wx, up_ofs, lo_ofs). Every frame the
+\ hidden buffer is brought up to the game's world position gwx, then shown
+\ at the next vsync together with its band start addresses. A band reset
+\ (full redraw) therefore happens out of sight. Normally there are none:
+\ see the twin rings in split_defs.asm.
 \
 \ Keys: Z = fly left, X = fly right. Speed builds up while held.
 \
@@ -20,7 +28,6 @@ TILES_LO  = &8400       \ same, flipped vertically
 MAP       = &8800       \ 4 layers x &400 char codes (0-63)
 PLANET_BYTES = 984 * 2  \ surface length in byte columns
 
-MID_OFS   = SLACK_STEPS DIV 2
 
 KEY_Z     = &9E         \ INKEY -98
 KEY_X     = &BD         \ INKEY -67
@@ -41,6 +48,13 @@ rowc    = &80
 col     = &81
 tmp     = &82           \ 2
 decay   = &84
+gwx     = &86           \ 2: the game's world position
+back    = &88           \ hidden buffer: 0 = main RAM, 1 = shadow RAM
+dist    = &89           \ 2: steps the hidden buffer is behind
+ptr2    = &8B           \ 2: twin of ptr
+twin_hi = &8D           \ page where the current ring's second half starts
+
+ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
 ORG &1900
 GUARD &3000
@@ -61,20 +75,30 @@ GUARD &3000
     LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
     CLI
 
-    JSR draw_static
+    LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
 
-    LDA #0 : STA wx : STA wx+1 : STA speed : STA frac : STA decay
-    LDA #LO(MID_OFS) : STA up_ofs : STA lo_ofs
-    LDA #HI(MID_OFS) : STA up_ofs+1 : STA lo_ofs+1
-    JSR redraw_upper
-    JSR redraw_lower
+    \ Build both buffers: shadow first (MODE 2 only cleared main RAM)
+    LDA #1 : STA back
+    JSR select_back
+    JSR clear_screen
+    JSR init_buffer
+    LDA #0 : STA back
+    JSR select_back
+    JSR init_buffer
 
+    \ Show main RAM, draw into shadow
+    JSR set_upper
+    JSR set_lower
+    LDA #1 : STA back
+    JSR select_back
     JSR split_start
 
 .main_loop
-    LDA #19 : JSR OSBYTE        \ wait for vsync
     JSR read_keys
     JSR move_world
+    JSR sync_back
+    LDA #19 : JSR OSBYTE        \ wait for vsync
+    JSR flip
     JMP main_loop
 
 INCLUDE "bbc/src/split.asm"
@@ -118,7 +142,129 @@ INCLUDE "bbc/src/split.asm"
     RTS
 }
 
-\ frac += speed, then step the world one byte column per 16 units
+\ ---------------------------------------------------------------
+\ Double-buffering
+
+\ Point the CPU at the hidden buffer and show the other one
+.select_back
+{
+    SEI
+    LDA ACCCON
+    AND #&FA
+    LDX back
+    ORA acccon_bits,X
+    STA ACCCON
+    CLI
+    RTS
+.acccon_bits
+    EQUB 1, 4       \ back=0: show shadow, CPU main; back=1: show main, CPU shadow
+}
+
+\ Called just after vsync: show the buffer just drawn, with its band
+\ start addresses, and hide the other one.
+.flip
+{
+    JSR set_upper
+    JSR set_lower
+    LDA back : EOR #1 : STA back
+    JMP select_back
+}
+
+\ Zero the hidden buffer's &3000-&7FFF
+.clear_screen
+{
+    LDA #&30 : STA ptr+1
+    LDY #0 : STY ptr
+    TYA
+.lp
+    STA (ptr),Y
+    INY
+    BNE lp
+    INC ptr+1
+    LDX ptr+1
+    CPX #&80
+    BNE lp
+    RTS
+}
+
+\ Draw the whole hidden buffer at world position 0
+.init_buffer
+{
+    JSR draw_static
+    LDA #0 : STA wx : STA wx+1
+    JSR full_redraw
+    JMP save_state
+}
+
+\ Bring the hidden buffer up to gwx: a few column steps normally, a full
+\ redraw if it is far behind.
+.sync_back
+{
+    LDX back
+    LDA buf_wx_lo,X : STA wx
+    LDA buf_wx_hi,X : STA wx+1
+    LDA buf_up_lo,X : STA up_ofs
+    LDA buf_up_hi,X : STA up_ofs+1
+    LDA buf_lo_lo,X : STA lo_ofs
+    LDA buf_lo_hi,X : STA lo_ofs+1
+    \ dist = (gwx - wx) mod PLANET_BYTES
+    SEC
+    LDA gwx : SBC wx : STA dist
+    LDA gwx+1 : SBC wx+1 : STA dist+1
+    BCS pos
+    CLC
+    LDA dist : ADC #LO(PLANET_BYTES) : STA dist
+    LDA dist+1 : ADC #HI(PLANET_BYTES) : STA dist+1
+.pos
+    LDA dist+1 : BNE not_right
+    LDA dist : BEQ done
+    CMP #41 : BCS not_right
+.right
+    JSR step_right
+    DEC dist
+    BNE right
+    BEQ done
+.not_right
+    \ behind by PLANET_BYTES - n with n <= 40: step left n times
+    SEC
+    LDA #LO(PLANET_BYTES) : SBC dist : STA dist
+    LDA #HI(PLANET_BYTES) : SBC dist+1
+    BNE far
+    LDA dist : CMP #41 : BCS far
+.left
+    JSR step_left
+    DEC dist
+    BNE left
+    BEQ done
+.far
+    LDA gwx : STA wx
+    LDA gwx+1 : STA wx+1
+    JSR full_redraw
+.done
+}
+\ fall through
+.save_state
+{
+    LDX back
+    LDA wx : STA buf_wx_lo,X
+    LDA wx+1 : STA buf_wx_hi,X
+    LDA up_ofs : STA buf_up_lo,X
+    LDA up_ofs+1 : STA buf_up_hi,X
+    LDA lo_ofs : STA buf_lo_lo,X
+    LDA lo_ofs+1 : STA buf_lo_hi,X
+    RTS
+}
+
+.buf_wx_lo EQUB 0, 0
+.buf_wx_hi EQUB 0, 0
+.buf_up_lo EQUB 0, 0
+.buf_up_hi EQUB 0, 0
+.buf_lo_lo EQUB 0, 0
+.buf_lo_hi EQUB 0, 0
+
+\ ---------------------------------------------------------------
+\ The game's world position: frac += speed, then gwx moves one byte
+\ column per 16 units
 .move_world
 {
     CLC
@@ -131,23 +277,36 @@ INCLUDE "bbc/src/split.asm"
     CMP #16
     BCC done
     SEC : SBC #16 : STA frac
-    JSR step_right
+    INC gwx : BNE nc : INC gwx+1
+.nc
+    LDA gwx+1 : CMP #HI(PLANET_BYTES) : BNE again
+    LDA gwx : CMP #LO(PLANET_BYTES) : BNE again
+    LDA #0 : STA gwx : STA gwx+1
     JMP again
 .negative
     CMP #LO(-15)
     BCS done                    \ -15..-1: not a full step yet
     CLC : ADC #16 : STA frac
-    JSR step_left
+    LDA gwx : ORA gwx+1 : BNE dec_ok
+    LDA #LO(PLANET_BYTES) : STA gwx
+    LDA #HI(PLANET_BYTES) : STA gwx+1
+.dec_ok
+    LDA gwx : BNE nb : DEC gwx+1
+.nb
+    DEC gwx
     JMP again
 .done
     RTS
 }
 
 \ ---------------------------------------------------------------
-\ Scrolling. Flying right moves the world right: the upper band scrolls
-\ left (new column on its right) and the mirrored lower band scrolls
-\ right (new column on its left). Both new columns show world column
-\ wx + 79.
+\ Scrolling the hidden buffer (its wx, up_ofs, lo_ofs). Flying right
+\ moves the world right: the upper band scrolls left (new column on its
+\ right) and the mirrored lower band scrolls right (new column on its
+\ left). Both new columns show world column wx + 79.
+\
+\ Every column is drawn into the band and into its twin 2560 bytes away,
+\ so an offset of 320 looks the same as 0 and the bands never redraw.
 
 .step_right
 {
@@ -158,29 +317,25 @@ INCLUDE "bbc/src/split.asm"
     LDA wx : CMP #LO(PLANET_BYTES) : BNE w_ok
     LDA #0 : STA wx : STA wx+1
 .w_ok
-    \ upper band: offset + 1
+    \ upper band: offset + 1, 320 -> 0
     INC up_ofs : BNE nc2 : INC up_ofs+1
 .nc2
-    LDA up_ofs+1 : CMP #HI(SLACK_STEPS + 1) : BNE up_ok
-    LDA up_ofs : CMP #LO(SLACK_STEPS + 1) : BNE up_ok
-    JSR reset_upper
-    JMP lower
+    LDA up_ofs+1 : CMP #HI(RING_STEPS) : BNE up_ok
+    LDA up_ofs : CMP #LO(RING_STEPS) : BNE up_ok
+    LDA #0 : STA up_ofs : STA up_ofs+1
 .up_ok
-    JSR set_upper
     LDA #79 : JSR world_col     \ yc = wx + 79
     JSR upper_ptr
     LDA #79 : JSR ptr_add_col
     JSR draw_upper_col
-.lower
-    \ lower band: offset - 1
-    LDA lo_ofs : ORA lo_ofs+1
-    BNE lo_ok
-    JMP reset_lower
+    \ lower band: offset - 1, 0 -> 320 first
+    LDA lo_ofs : ORA lo_ofs+1 : BNE lo_ok
+    LDA #LO(RING_STEPS) : STA lo_ofs
+    LDA #HI(RING_STEPS) : STA lo_ofs+1
 .lo_ok
     LDA lo_ofs : BNE nb : DEC lo_ofs+1
 .nb
     DEC lo_ofs
-    JSR set_lower
     LDA #79 : JSR world_col
     JSR lower_ptr
     JMP draw_lower_col
@@ -196,45 +351,31 @@ INCLUDE "bbc/src/split.asm"
     LDA wx : BNE nb : DEC wx+1
 .nb
     DEC wx
-    \ upper band: offset - 1
-    LDA up_ofs : ORA up_ofs+1
-    BNE up_ok
-    JSR reset_upper
-    JMP lower
+    \ upper band: offset - 1, 0 -> 320 first
+    LDA up_ofs : ORA up_ofs+1 : BNE up_ok
+    LDA #LO(RING_STEPS) : STA up_ofs
+    LDA #HI(RING_STEPS) : STA up_ofs+1
 .up_ok
     LDA up_ofs : BNE nb2 : DEC up_ofs+1
 .nb2
     DEC up_ofs
-    JSR set_upper
     LDA #0 : JSR world_col      \ yc = wx
     JSR upper_ptr
     JSR draw_upper_col
-.lower
-    \ lower band: offset + 1
+    \ lower band: offset + 1, 320 -> 0
     INC lo_ofs : BNE nc : INC lo_ofs+1
 .nc
-    LDA lo_ofs+1 : CMP #HI(SLACK_STEPS + 1) : BNE lo_ok
-    LDA lo_ofs : CMP #LO(SLACK_STEPS + 1) : BNE lo_ok
-    JMP reset_lower
+    LDA lo_ofs+1 : CMP #HI(RING_STEPS) : BNE lo_ok
+    LDA lo_ofs : CMP #LO(RING_STEPS) : BNE lo_ok
+    LDA #0 : STA lo_ofs : STA lo_ofs+1
 .lo_ok
-    JSR set_lower
     LDA #0 : JSR world_col
     JSR lower_ptr
     LDA #79 : JSR ptr_add_col
     JMP draw_lower_col
 }
 
-.reset_upper
-    LDA #LO(MID_OFS) : STA up_ofs
-    LDA #HI(MID_OFS) : STA up_ofs+1
-    JMP redraw_upper
-
-.reset_lower
-    LDA #LO(MID_OFS) : STA lo_ofs
-    LDA #HI(MID_OFS) : STA lo_ofs+1
-    JMP redraw_lower
-
-\ Tell the split engine where the bands start now
+\ Tell the split engine where the bands start (call in the vertical blank)
 .set_upper
 {
     CLC
@@ -317,37 +458,125 @@ INCLUDE "bbc/src/split.asm"
     RTS
 }
 
-\ Full band redraws (on reset, about 24ms each)
-.redraw_upper
+\ ptr2 = the twin of ptr: 2560 bytes on, or back if ptr is in the second
+\ half of the ring. twin_hi is the page where the second half starts.
+.set_twin
 {
-    JSR set_upper
-    LDA #0 : STA col
-.lp
-    LDA col : JSR world_col
-    JSR upper_ptr
-    LDA col : JSR ptr_add_col
-    JSR draw_upper_col
-    INC col
-    LDA col : CMP #80
-    BNE lp
+    LDA ptr : STA ptr2
+    LDA ptr+1
+    CMP twin_hi
+    BCS back_half
+    ADC #HI(BAND_BYTES)         \ C = 0
+    STA ptr2+1
+    RTS
+.back_half
+    SBC #HI(BAND_BYTES)         \ C = 1
+    STA ptr2+1
     RTS
 }
 
-.redraw_lower
+.full_redraw
+    LDA #0
+    STA up_ofs : STA up_ofs+1 : STA lo_ofs : STA lo_ofs+1
+    JSR redraw_upper
+    JMP redraw_lower
+
+\ Full band redraws (start-up, or after a big jump). These copy whole 16-byte characters
+\ where they can, which is about twice as fast as column by column.
+.redraw_upper
 {
-    JSR set_lower
     LDA #0 : STA col
-.lp
-    LDA #79 : SEC : SBC col     \ lower column j shows world column wx+79-j
     JSR world_col
-    JSR lower_ptr
-    LDA col : JSR ptr_add_col
-    JSR draw_lower_col
+    LDA yc : AND #1
+    BEQ pairs
+    JSR upper_ptr               \ odd start: single right half first
+    JSR draw_upper_col
     INC col
-    LDA col : CMP #80
-    BNE lp
+.pairs
+    LDA col : JSR world_col
+    JSR upper_ptr
+    LDA col : JSR ptr_add_col
+    JSR draw_upper_char
+    INC col : INC col
+    LDA col : CMP #79
+    BCC pairs
+    BNE done
+    JSR world_col               \ one column left over (A = 79)
+    JSR upper_ptr
+    LDA #79 : JSR ptr_add_col
+    JMP draw_upper_col
+.done
     RTS
 }
+
+\ Lower column j shows world column wx+79-j. A character fills screen
+\ columns j, j+1 when wx+79-j is odd.
+.redraw_lower
+{
+    LDA #0 : STA col
+    LDA #79 : JSR world_col
+    LDA yc : AND #1
+    BNE pairs
+    JSR lower_ptr               \ even: single column first
+    JSR draw_lower_col
+    INC col
+.pairs
+    LDA #79 : SEC : SBC col
+    JSR world_col               \ odd: char yc DIV 2 covers j, j+1
+    JSR lower_ptr
+    LDA col : JSR ptr_add_col
+    JSR draw_lower_char
+    INC col : INC col
+    LDA col : CMP #79
+    BCC pairs
+    BNE done
+    LDA #0 : JSR world_col
+    JSR lower_ptr
+    LDA #79 : JSR ptr_add_col
+    JMP draw_lower_col
+.done
+    RTS
+}
+
+\ Copy a 16-byte character from src to ptr and its twin, then down a row
+MACRO COPY16
+    JSR set_twin
+    LDY #0
+    FOR l, 0, 15
+        LDA (src),Y
+        STA (ptr),Y
+        STA (ptr2),Y
+        INY
+    NEXT
+    CLC
+    LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
+    LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
+ENDMACRO
+
+\ Copy one 8-byte half-tile the same way
+MACRO COPY8
+    JSR set_twin
+    FOR l, 0, 7
+        LDY #l
+        LDA (src),Y
+        STA (ptr),Y
+        STA (ptr2),Y
+    NEXT
+    CLC
+    LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
+    LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
+ENDMACRO
+
+\ src = tile base + A * 16
+MACRO TILE_SRC base
+    STA tmp
+    LSR A : LSR A : LSR A : LSR A
+    CLC : ADC #HI(base)
+    STA src+1
+    LDA tmp
+    ASL A : ASL A : ASL A : ASL A
+    STA src
+ENDMACRO
 
 \ mp = map entry for char yc DIV 2 in layer 0
 .map_ptr
@@ -358,46 +587,63 @@ INCLUDE "bbc/src/split.asm"
     RTS
 }
 
-\ Copy one 8-byte half-tile from src to ptr, then ptr moves down one row
-MACRO COPY8
-    FOR l, 0, 7
-        LDY #l
-        LDA (src),Y
-        STA (ptr),Y
-    NEXT
-    CLC
-    LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
-    LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
-ENDMACRO
+\ Upper band character: rows 0-3 = layers 0-3
+.draw_upper_char
+{
+    LDA #HI(UPPER_TWIN) : STA twin_hi
+    JSR map_ptr
+    LDX #4
+.lp
+    LDY #0
+    LDA (mp),Y
+    TILE_SRC TILES_UP
+    COPY16
+    LDA mp+1 : CLC : ADC #4 : STA mp+1
+    DEX
+    BEQ done
+    JMP lp
+.done
+    RTS
+}
+
+\ Lower band character: rows 0-3 = layers 3-0, flipped tiles
+.draw_lower_char
+{
+    LDA #HI(LOWER_TWIN) : STA twin_hi
+    JSR map_ptr
+    LDA mp+1 : CLC : ADC #12 : STA mp+1
+    LDX #4
+.lp
+    LDY #0
+    LDA (mp),Y
+    TILE_SRC TILES_LO
+    COPY16
+    LDA mp+1 : SEC : SBC #4 : STA mp+1
+    DEX
+    BEQ done
+    JMP lp
+.done
+    RTS
+}
 
 \ Upper band column: rows 0-3 = layers 0-3, normal tiles, half = yc AND 1
 .draw_upper_col
 {
+    LDA #HI(UPPER_TWIN) : STA twin_hi
     JSR map_ptr
-    LDA #0 : STA rowc
+    LDX #4
 .lp
     LDY #0
     LDA (mp),Y                  \ char 0..63
-    \ src = TILES_UP + ch*16 + half*8
-    STA tmp
-    LSR A : LSR A : LSR A : LSR A
-    CLC : ADC #HI(TILES_UP)
-    STA src+1
-    LDA tmp
-    ASL A : ASL A : ASL A : ASL A
-    STA src
+    TILE_SRC TILES_UP
     LDA yc : AND #1
     BEQ left_half
     LDA src : ORA #8 : STA src
 .left_half
     COPY8
-    \ next layer: map pointer + &400
     LDA mp+1 : CLC : ADC #4 : STA mp+1
-    INC rowc
-    LDA rowc : CMP #4
-    BEQ done
-    JMP lp
-.done
+    DEX
+    BNE lp
     RTS
 }
 
@@ -405,30 +651,22 @@ ENDMACRO
 \ is swapped because the columns run right to left.
 .draw_lower_col
 {
+    LDA #HI(LOWER_TWIN) : STA twin_hi
     JSR map_ptr
-    LDA mp+1 : CLC : ADC #12 : STA mp+1     \ start at layer 3
-    LDA #0 : STA rowc
+    LDA mp+1 : CLC : ADC #12 : STA mp+1
+    LDX #4
 .lp
     LDY #0
     LDA (mp),Y
-    STA tmp
-    LSR A : LSR A : LSR A : LSR A
-    CLC : ADC #HI(TILES_LO)
-    STA src+1
-    LDA tmp
-    ASL A : ASL A : ASL A : ASL A
-    STA src
+    TILE_SRC TILES_LO
     LDA yc : AND #1
     BNE left_half
     LDA src : ORA #8 : STA src
 .left_half
     COPY8
     LDA mp+1 : SEC : SBC #4 : STA mp+1
-    INC rowc
-    LDA rowc : CMP #4
-    BEQ done
-    JMP lp
-.done
+    DEX
+    BNE lp
     RTS
 }
 
@@ -455,7 +693,7 @@ ENDMACRO
 
     LDA #LO(BOTTOM_ADDR) : STA ptr
     LDA #HI(BOTTOM_ADDR) : STA ptr+1
-    LDA #9 : STA rowc
+    LDA #BOTTOM_ROWS : STA rowc
 .prow
     LDA #80 : STA col
 .pcell

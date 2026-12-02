@@ -66,7 +66,7 @@
 .split_step EQUB 0
 .split_old_irq1v EQUW 0
 .split_r4 EQUB 5, 3, 1, 3, 22
-.split_r6 EQUB 127, 127, 127, 127, 9
+.split_r6 EQUB 127, 127, 127, 127, BOTTOM_ROWS
 .split_r7 EQUB 127, 127, 127, 127, 15
 \ Start address (/8) of the section after section k
 .split_start_hi EQUB 0, HI(MID_ADDR DIV 8), 0, HI(BOTTOM_ADDR DIV 8), HI(TOP_ADDR DIV 8)

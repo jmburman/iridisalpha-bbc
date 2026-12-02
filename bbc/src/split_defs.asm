@@ -7,8 +7,14 @@
 \   UPPER    6-9   (4)    upper planet         yes
 \   MID      10-11 (2)    gap                  no
 \   LOWER    12-15 (4)    lower planet         yes
-\   BOTTOM   16-38 (23)   panel rows 16-24,    no
+\   BOTTOM   16-38 (23)   rows 16-23 shown,    no
 \                         then blank + vsync
+\
+\ Each band is a ring of 640 byte columns (two band-lengths, 5120 bytes):
+\ every column is drawn twice, 2560 bytes apart, so when the scroll offset
+\ reaches 320 it can jump back to 0 with nothing to redraw. That needs one
+\ screen row more than 25 rows would leave, so BOTTOM shows 8 rows (24
+\ rows in all) for now.
 \
 \ The program sets split_upper / split_lower (CRTC start address / 8)
 \ through set_split_upper / set_split_lower.
@@ -31,12 +37,14 @@ ROW_US    = 512         \ 8 scanlines x 64us
 
 TOP_ADDR    = &3000                     \ 6 rows
 MID_ADDR    = TOP_ADDR + 6 * ROW_BYTES  \ 2 rows (&3F00)
-BOTTOM_ADDR = MID_ADDR + 2 * ROW_BYTES  \ 9 rows (&4400)
+BOTTOM_ADDR = MID_ADDR + 2 * ROW_BYTES  \ &4400
+BOTTOM_ROWS = 8                         \ rows of BOTTOM shown
 BAND_BYTES  = 4 * ROW_BYTES             \ 2560
-SLACK_STEPS = 280                       \ scroll steps of spare memory per band
-SLACK       = SLACK_STEPS * 8           \ 2240 bytes
-UPPER_BASE  = BOTTOM_ADDR + 9 * ROW_BYTES   \ &5A80
-LOWER_BASE  = UPPER_BASE + BAND_BYTES + SLACK \ &6D40, ends at &8000
+RING_STEPS  = BAND_BYTES DIV 8          \ 320 scroll steps round a ring
+UPPER_BASE  = BOTTOM_ADDR + BOTTOM_ROWS * ROW_BYTES   \ &5800
+UPPER_TWIN  = UPPER_BASE + BAND_BYTES                 \ &6200
+LOWER_BASE  = UPPER_TWIN + BAND_BYTES                 \ &6C00
+LOWER_TWIN  = LOWER_BASE + BAND_BYTES                 \ &7600, ends at &8000
 
 LEAD = 64
 T_TOP    = (8 + 0) * ROW_US + LEAD
