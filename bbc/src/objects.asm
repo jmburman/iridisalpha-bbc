@@ -152,37 +152,49 @@ KEY_DOWN = &97          \ / (INKEY -105)
     LDX #NUM_OBJ - 1
 .obj
     TXA : CLC : ADC ebase : TAY
-    LDA er_h,Y : BEQ next
+    LDA er_h,Y : BNE used
+    JMP next
+.used
     STA rowc
-    LDA er_w,Y : SEC : SBC #1 : ASL A : ASL A : ASL A : STA col  \ last byte * 8
+    LDA er_w,Y : STA col        \ 6 or 7 bytes wide
     LDA er_xl,Y : STA sp_x
     LDA er_xh,Y : STA sp_x+1
     LDA er_y,Y : STA sp_lines
     LDA #0 : STA er_h,Y
     STX slot
     LDX sp_lines
-.line
+    LDA col : CMP #7 : BNE line6
+    JMP line7
+.line6
     CLC
     LDA line_lo,X : ADC sp_x : STA ptr
     LDA line_hi,X : ADC sp_x+1 : STA ptr+1
     LDA #0
-    LDY col
-.byte
-    STA (ptr),Y
-    TYA : SEC : SBC #8 : TAY
-    BCS byte_more
-    BCC line_done
-.byte_more
-    LDA #0
-    JMP byte
-.line_done
+    FOR c, 5, 0, -1
+        LDY #c * 8 : STA (ptr),Y
+    NEXT
     INX
     DEC rowc
-    BNE line
+    BNE line6
+    JMP done_obj
+.line7
+    CLC
+    LDA line_lo,X : ADC sp_x : STA ptr
+    LDA line_hi,X : ADC sp_x+1 : STA ptr+1
+    LDA #0
+    FOR c, 6, 0, -1
+        LDY #c * 8 : STA (ptr),Y
+    NEXT
+    INX
+    DEC rowc
+    BNE line7
+.done_obj
     LDX slot
 .next
     DEX
-    BPL obj
+    BMI done
+    JMP obj
+.done
     RTS
 }
 
