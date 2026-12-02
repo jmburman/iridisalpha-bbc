@@ -52,3 +52,15 @@ Working notes for step 2. Line numbers refer to `c64/src/iridisalpha.asm`.
   well under 1 ms.
 
 These are to be checked against the BENCH results.
+
+## BENCH results (BeebEm, Master 128, 2026-12-02)
+
+| Test | Measured | Estimate |
+|---|---|---|
+| 8 sprites draw + erase | 22.0 ms | ~19.6 ms |
+| 16 sprites draw + erase | 44.0 ms | ~39 ms |
+| Software redraw of both planet bands | 43.2 ms | ~40 ms |
+
+Software sprites + software planet redraw = ~87 ms per frame, about 11 fps. Not good enough.
+Next: test CRTC split-screen ("vertical rupture") hardware scrolling for the planet bands, and faster
+(unrolled/compiled) sprite routines.
