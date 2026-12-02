@@ -78,23 +78,17 @@ GUARD &3000
 INCLUDE "bbc/src/line_tables.asm"
 
 .start
-    LDA #22 : JSR OSWRCH
-    LDA #2  : JSR OSWRCH
-    \ Page in the planet data (and vdu_init, in bank 4)
+    \ Page in bank 4: the game's flow (flow.asm) is there
     SEI
     LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
     CLI
-    LDX #0
-.vdu
-    LDA vdu_init,X
-    JSR OSWRCH
-    INX
-    CPX #vdu_init_end - vdu_init
-    BNE vdu
+    JMP flow_boot
 
+\ One life: flow.asm comes here with MODE 2 set up and the game's
+\ state ready, and leaves the main loop through panel_frame
+.game_run
     LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
     JSR init_tables
-    JSR waves_init
 
     \ Build both buffers: shadow first (MODE 2 only cleared main RAM)
     LDA #1 : STA back

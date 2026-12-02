@@ -279,10 +279,21 @@ gilbyCurrentState   = g_state
     LDA #&80 : STA lo_wake : STA lo_wake+1
     JSR set_speed_limit
 .asleep
+    \ the background flash (C64 lines 6059-6066): gilbyExploding is the
+    \ colour, for as many frames as starFieldInitialStateArray - 1 says.
+    \ The game's palette is set again each frame (split.asm), so this
+    \ changes its entry 0.
     LDA gilbyExploding : BEQ no_flash
-    DEC gilbyExploding
+    DEC starFieldInitialStateArray - 1
+    BNE flash
+    LDA #0 : STA gilbyExploding
+.flash
+    AND #7 : TAX
+    LDA flash_pal,X : STA pal_sets + PAL_GAME
 .no_flash
     RTS
+\ C64 colours 0-7 as palette entry 0 (physical colour EOR 7)
+.flash_pal EQUB &07, &00, &06, &01, &02, &05, &03, &04
 }
 
 \ Copy the C64 sprite tables into the slots (as the C64's
@@ -293,6 +304,10 @@ gilbyCurrentState   = g_state
 \ Sprites partly off the top or sides are not drawn.
 .map_wave_sprites
 {
+    \ a dead Gilby is only his explosion (the C64's PaintGilbySprite)
+    LDA gilbyHasJustDied : BEQ alive
+    LDA #HIDDEN : STA obj_img : STA obj_img+1
+.alive
     LDY #6
 .upper
     LDA upperPlanetAttackShipsXPosArray,Y : STA tmp
@@ -437,9 +452,6 @@ shipCollidedWithGilbySound = 0
 transferToLowerPlanetSoundEffect = 0
 transferToUpperPlanetSoundEffect = 0
 
-\ Not ported yet: the control panel, energy and progress
-.ProcessGilbyExplosion
-    RTS
 
 \ Level progress (the level number goes in levelDigitsTop/Bottom, as
 \ the C64 puts it on screen, for the panel to show when it is ported)

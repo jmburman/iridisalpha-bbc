@@ -86,7 +86,8 @@ C64_ATTACK_COLOURS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5
 # C64 colour -> BBC physical colour
 C64_TO_BBC = [0, 7, 1, 6, 5, 2, 4, 3, 1, 1, 5, 7, 7, 2, 6, 7]
 # Gilby's bullets (C64 sprites $E7 on the ground, $EC in the air), colour index 2
-BULLETS = [(0xE7, 2), (0xEC, 2)]
+# and Gilby's explosion (TEARDROP_EXPLOSION1 $FC-$FE, in the bullet slots)
+BULLETS = [(0xE7, 2), (0xEC, 2), (0xFC, 1), (0xFD, 1), (0xFE, 1)]
 
 def wave_pairs(path):
     for line in open(path):

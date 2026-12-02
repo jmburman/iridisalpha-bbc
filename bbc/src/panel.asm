@@ -21,7 +21,8 @@ pp = &BC                        \ 2: screen address of the cell
 pg = &BE                        \ 2: glyph address
 
 \ Copy the C64 panel to the cells and draw all of it (both buffers)
-.panel_init
+\ A new game's panel: zero scores (the score digits live in PANEL_CH)
+.panel_new
 {
     LDX #159
 .cp
@@ -30,6 +31,12 @@ pg = &BE                        \ 2: glyph address
     DEX
     CPX #&FF
     BNE cp
+    RTS
+}
+
+\ Each life: full bars, and every cell drawn into both buffers
+.panel_init
+{
     JSR InitializeEnergyBars
     JSR WriteInitialWarpStateToScreen
     JSR DrawPlanetProgressPointers
@@ -48,6 +55,10 @@ pg = &BE                        \ 2: glyph address
 \ row's changed cells.
 .panel_frame
 {
+    \ the explosion is over: on to the next life (flow.asm)
+    LDA levelRestartInProgress : BEQ alive
+    JMP flow_life_over
+.alive
     JSR UpdateScores
     LDA controlPanelColorDoesntNeedUpdating
     BEQ no_colour
@@ -182,10 +193,134 @@ ENDMACRO
 .cell_row
     FOR i, 0, 159 : EQUB i DIV 40 : NEXT
 
-\ Not ported yet (step 8): Gilby's death. For now the bars refill.
+\ Gilby's death (C64 iridisalpha.asm lines 3749-3950). The explosion
+\ uses the six bullet slots on each planet; when it ends,
+\ levelRestartInProgress takes the game to flow_life_over (flow.asm).
+TEARDROP_EXPLOSION1 = &FC
 .reasonGilbyDied EQUB 0
 .GilbyDied
-    JMP InitializeEnergyBars
+{
+    LDA #1 : STA gilbyHasJustDied
+    LDA levelRestartInProgress : BNE done
+    LDA attractModeCountdown : BNE done
+    LDX #0
+.init
+    LDA #TEARDROP_EXPLOSION1 : STA explosionSprite
+    LDA #0 : STA gilbyExplosionColorIndex
+    STA explosionXPosOffset1,X
+    INX
+    CPX #3
+    BNE init
+    LDA #1 : STA gilbyExploding
+    LDA #3 : STA starFieldInitialStateArray - 1
+    JSR snd_died
+    LDX #&23
+.done
+    RTS
+}
+.mapPlanetEntropyToColor  EQUB WHITE, YELLOW, CYAN, GREEN, PURPLE
+.explosionXPosOffSet      EQUB &02, &06, &00
+.explosionXPosOffset1     EQUB &50, &A0, &40
+.explosionSprite          EQUB &FE
+.gilbyExplosionColorIndex EQUB &08
+.explosionInProgress      EQUB &0A
+.levelRestartInProgress   EQUB 0
+.gilbiesLeft              EQUB 2
+
+\ Runs instead of the attack waves while Gilby is dead: the explosion
+\ waits while the background flashes (gilbyExploding), then spreads
+\ out from Gilby, changing colour every 10 frames; after 8 colours the
+\ life is over.
+.ProcessGilbyExplosion
+{
+    LDA gilbyExploding
+    BEQ exploding
+    RTS
+.exploding
+    INC explosionXPosOffset1
+    INC explosionXPosOffset1 + 1
+    INC explosionXPosOffset1 + 1
+    LDA explosionXPosOffset1 + 2
+    CLC : ADC #4
+    STA explosionXPosOffset1 + 2
+    LDX #0
+.lp
+    LDA explosionSprite
+    STA upperPlanetGilbyBulletSpriteValue,X
+    STA lowerPlanetGilbyBulletSpriteValue,X
+    LDY gilbyExplosionColorIndex
+    \ (indices 5-7 read on into the next table, as on the C64; only the
+    \ low nibble is a colour)
+    LDA mapPlanetEntropyToColor,Y : AND #15
+    STA upperPlanetGilbyBulletColor,X
+    STA lowerPlanetGilbyBulletColor,X
+    LDA gilbyVerticalPositionUpperPlanet
+    STA upperPlanetGilbyBulletYPos,X
+    EOR #&FF
+    CLC : ADC #&0C
+    STA lowerPlanetGilbyBulletYPos,X
+    LDA #0
+    STA upperPlanetGilbyBulletMSBXPosValue,X
+    STA lowerPlanetAttackShip2MSBXPosValue,X
+    CPX #3
+    BPL left
+    LDA #&B0
+    CLC : ADC explosionXPosOffset1,X
+    STA upperPlanetGilbyBulletXPos,X
+    STA lowerPlanetAttackShip2XPos,X
+    BCC next
+    LDA gilbyBulletMSBXPosOffset,X
+    STA upperPlanetGilbyBulletMSBXPosValue,X
+    STA lowerPlanetAttackShip2MSBXPosValue,X
+    JMP next
+.left
+    LDA #&B0
+    SEC : SBC explosionXPosOffSet,X
+    STA upperPlanetGilbyBulletXPos,X
+    STA lowerPlanetAttackShip2XPos,X
+.next
+    INX
+    CPX #6
+    BNE lp
+
+    INC explosionSprite
+    LDA explosionSprite
+    CMP #TEARDROP_EXPLOSION1 + 3
+    BNE animating
+    LDA #TEARDROP_EXPLOSION1
+    STA explosionSprite
+.animating
+    DEC explosionInProgress
+    BNE done
+    LDA #&0A : STA explosionInProgress
+    INC gilbyExplosionColorIndex
+    LDA gilbyExplosionColorIndex
+    STA gilbyExploding
+    LDY #2 : STY starFieldInitialStateArray - 1
+    CMP #8
+    BNE done
+    JMP SetUpLevelRestart
+.done
+    RTS
+}
+
+\ The C64's SetUpLevelRestart, as far as this port needs: clear the
+\ explosion and end the life (flow.asm sets the level up again)
+.SetUpLevelRestart
+{
+    LDX #0
+    LDA #&C0
+.lp
+    STA upperPlanetGilbyBulletSpriteValue,X
+    STA lowerPlanetGilbyBulletSpriteValue,X
+    INX
+    CPX #6
+    BNE lp
+    LDA #1 : STA levelRestartInProgress
+    RTS
+}
+
+INCLUDE "bbc/src/flow.asm"
 energyChangeCounter = tmpc
 gilbyIsOverLand = g_over_land
 
