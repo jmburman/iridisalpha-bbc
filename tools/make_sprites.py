@@ -430,7 +430,8 @@ def main():
     for ch in range(48):
         out += ['    EQUB ' + ', '.join('&%02X' % b for b in font_char(mem, ch))]
     out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', 'ASSERT spr_end <= &%04X' % WAVES_ORG, '']
-    boot = ['*SRLOAD PLANET1 8000 7 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG]
+    boot = ['*SRLOAD PLANET1 8000 7 Q', '*SRLOAD SPRITES 9800 4 Q', '*SRLOAD WAVES %04X 4 Q' % WAVES_ORG,
+            '*SRLOAD GAME 8340 4 Q']
     for i in range(len(BANKS)):
         if not bodies[i]:
             continue

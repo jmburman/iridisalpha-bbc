@@ -117,19 +117,24 @@
 \ GAME: MODE 2 as vdu_init sets it. PANEL1: MODE 1 black, red, yellow,
 \ white (four-colour modes use four entries per colour). PANEL2: MODE 2
 \ with the same entries for red, yellow and white, plus green (1), cyan
-\ (3), blue (4) and magenta (5) for the bars (tools/make_panel.py).
+\ (3), blue (4) and magenta (5) for the bars (panel.asm). Entries 3, 4,
+\ 5 and 1 go last: in MODE 1 a blank byte's right two pixels show entry
+\ 1 (and coloured ones 3-5), so changing them while the row above is
+\ still drawing would leave a dotted line.
 .pal_sets
 PAL_GAME = 0
-    EQUB &07, &16, &23, &35, &46, &50, &64, &71, &87, &96, &A5, &B4, &C3, &D2, &E1, &F0
+    EQUB &07, &23, &64, &71, &87, &96, &A5, &B4, &C3, &D2, &E1, &F0, &35, &46, &50, &16
 PAL_PANEL1 = 16
-    EQUB &07, &17, &26, &36, &47, &57, &66, &76, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0
+    EQUB &07, &26, &66, &76, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0, &36, &47, &57, &17
 PAL_PANEL2 = 32
-    EQUB &07, &15, &26, &31, &43, &52, &66, &76, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0
+    EQUB &07, &26, &66, &76, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0, &31, &43, &52, &15
+PAL_PANEL1B = 48                \ row 24: blue in place of red (its icon)
+    EQUB &07, &23, &63, &73, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0, &33, &47, &57, &17
 \ The changes, in order. Delay: to the next change (0: the last). The
 \ dormant planet's list starts at 0 (its text at row 18); the awake one
 \ at 1. EV_ADJ: from a change's interrupt to its T2 restart.
 EV_ADJ = 119
-.ev_pal  EQUB PAL_PANEL1, PAL_PANEL1, PAL_PANEL2, PAL_PANEL1, PAL_GAME
+.ev_pal  EQUB PAL_PANEL1, PAL_PANEL1, PAL_PANEL2, PAL_PANEL1B, PAL_GAME
 .ev_ctrl EQUB ULA_MODE1,  ULA_MODE1,  ULA_MODE2,  ULA_MODE1,  ULA_MODE2
 .ev_dlo  EQUB LO(3 * ROW_US - EV_ADJ), LO(ROW_US - EV_ADJ), LO(2 * ROW_US - EV_ADJ), LO(ROW_US - EV_ADJ), 0
 .ev_dhi  EQUB HI(3 * ROW_US - EV_ADJ), HI(ROW_US - EV_ADJ), HI(2 * ROW_US - EV_ADJ), HI(ROW_US - EV_ADJ), 0

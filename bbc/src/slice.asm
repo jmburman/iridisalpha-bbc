@@ -23,6 +23,7 @@ ROMSEL  = &FE30
 ROMSEL_COPY = &F4
 
 INCLUDE "bbc/src/split_defs.asm"
+INCLUDE "bbc/src/panel_defs.asm"
 INCLUDE "build/sprite_defs.asm"
 
 DATA_BANK = 4           \ paged in normally: wave code and tables
@@ -109,6 +110,7 @@ INCLUDE "bbc/src/line_tables.asm"
     JSR set_lower
     LDA #1 : STA back
     JSR select_back
+    JSR panel_init              \ panel.asm, bank 4: draws into both buffers
     JSR split_start
 
 .main_loop
@@ -132,6 +134,7 @@ INCLUDE "bbc/src/line_tables.asm"
     JSR waves_frame             \ the attack waves (waves.asm, bank 4)
     DEC catch_up
     BNE tick
+    JSR panel_frame             \ panel.asm: scores, panel colours, redraws
     JSR map_wave_sprites
     JSR select_tables
     JSR erase_objects           \ before scrolling: Gilby restores band bytes

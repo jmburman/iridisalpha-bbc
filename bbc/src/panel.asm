@@ -1,0 +1,739 @@
+\ The control panel: the C64's panel code, ported line for line with its
+\ screen and colour RAM writes going to PANEL_CH / PANEL_COL
+\ (panel_defs.asm), and a renderer that draws changed cells into both
+\ screen buffers. Lives in bank 4 from &8000 (loaded as GAME).
+\
+\ Rows 21 and 24 (text) are MODE 1, rows 22 and 23 (the energy and core
+\ bars) MODE 2; split.asm switches the ULA per row. Each C64 character is
+\ 16 bytes either way: two byte columns of 8 lines.
+
+ORG &8000
+GUARD &9800
+.panel_cells
+    SKIP 256                    \ PANEL_CH
+    SKIP 256                    \ PANEL_COL
+.shown_ch  SKIP 160             \ what each buffer shows (both alike)
+.shown_col SKIP 160
+.game_start
+ASSERT game_start = &8340       \ tools/make_sprites.py boot line
+
+pp = &BC                        \ 2: screen address of the cell
+pg = &BE                        \ 2: glyph address
+
+\ Copy the C64 panel to the cells and draw all of it (both buffers)
+.panel_init
+{
+    LDX #159
+.cp
+    LDA controlPanelDataTable,X : STA PANEL_CH,X
+    LDA controlPanelColors,X : STA PANEL_COL,X
+    DEX
+    CPX #&FF
+    BNE cp
+    JSR InitializeEnergyBars
+    JSR WriteInitialWarpStateToScreen
+    JSR DrawPlanetProgressPointers
+    JSR MapPlanetProgressToLevelText
+    LDX #159
+.all
+    JSR panel_cell
+    DEX
+    CPX #&FF
+    BNE all
+    RTS
+}
+
+\ Once a frame: the C64 main loop's score update and panel colour
+\ check, the raster interrupt's UpdateControlPanelColors, then draw a
+\ row's changed cells.
+.panel_frame
+{
+    JSR UpdateScores
+    LDA controlPanelColorDoesntNeedUpdating
+    BEQ no_colour
+    JSR UpdateControlPanelColor
+.no_colour
+    JSR UpdateControlPanelColors
+}
+\ fall through
+.panel_refresh
+{
+    \ looks at up to 40 cells from where it stopped, and draws at most
+    \ three changed ones (each is about 0.3ms)
+    LDA #3 : STA budget
+    LDX next_cell
+    LDY #40
+.lp
+    LDA PANEL_CH,X : CMP shown_ch,X : BNE draw
+    LDA PANEL_COL,X : CMP shown_col,X : BEQ same
+.draw
+    DEC budget : BMI stop
+    STY count
+    JSR panel_cell
+    LDY count
+.same
+    INX
+    CPX #160
+    BNE in_range
+    LDX #0
+.in_range
+    DEY
+    BNE lp
+.stop
+    STX next_cell
+    RTS
+.count EQUB 0
+.budget EQUB 0
+}
+.next_cell EQUB 0
+
+\ Draw cell X (kept) into both buffers
+.panel_cell
+{
+    LDA cell_lo,X : STA pp
+    LDA cell_hi,X : STA pp+1
+    \ glyph: characters &00-&3F are 0-63, &80-&BF are 64-127
+    LDA #0 : STA pg+1
+    LDA PANEL_CH,X : STA shown_ch,X
+    AND #&80 : LSR A : STA tmpc
+    LDA PANEL_CH,X : AND #&3F : ORA tmpc
+    ASL A : ASL A : ROL pg+1 : ASL A : ROL pg+1
+    ADC #LO(panel_glyphs) : STA pg
+    LDA pg+1 : ADC #HI(panel_glyphs) : STA pg+1
+    \ colour and mode
+    LDA PANEL_COL,X : STA shown_col,X
+    AND #15 : TAY
+    LDA cell_row,X
+    CMP #1 : BEQ two
+    CMP #2 : BEQ two
+    LDA cm1,Y : STA pmask
+    LDA #0 : STA poff
+    BEQ build
+.two
+    LDA cm2,Y : STA pmask
+    LDA #16 : STA poff
+.build
+    LDY #7
+.lp
+    STY ty
+    LDA (pg),Y : STA tmpc
+    LSR A : LSR A : LSR A : LSR A
+    ORA poff : TAY
+    LDA nibs,Y : AND pmask
+    LDY ty : STA cellbuf,Y
+    LDA tmpc : AND #15
+    ORA poff : TAY
+    LDA nibs,Y : AND pmask
+    LDY ty : STA cellbuf + 8,Y
+    DEY
+    BPL lp
+    \ into main RAM's screen, then shadow's
+    LDA ACCCON : PHA
+    AND #&FB : STA ACCCON
+    JSR copy_cell
+    PLA : PHA
+    ORA #4 : STA ACCCON
+    JSR copy_cell
+    PLA : STA ACCCON
+    RTS
+.copy_cell
+    LDY #15
+.cc
+    LDA cellbuf,Y : STA (pp),Y
+    DEY
+    BPL cc
+    RTS
+}
+.tmpc  EQUB 0
+.ty    EQUB 0
+.poff  EQUB 0
+.pmask EQUB 0
+.cellbuf SKIP 16
+
+\ Four C64 pixels (a nibble) as a byte: MODE 1 keeps all four, MODE 2
+\ ORs them in pairs. The colour mask then picks the colour's bits.
+.nibs
+    FOR n, 0, 15 : EQUB (n * 16) OR n : NEXT
+    FOR n, 0, 15
+        EQUB (((n AND 12) <> 0) AND &AA) OR (((n AND 3) <> 0) AND &55)
+    NEXT
+\ C64 colour -> MODE 1 colour (0 black, 1 red, 2 yellow, 3 white) mask
+MACRO M1 c
+    EQUB (((c AND 2) <> 0) AND &F0) OR (((c AND 1) <> 0) AND &0F)
+ENDMACRO
+.cm1
+    \ black white red cyan purple green blue yellow
+    M1 0 : M1 3 : M1 1 : M1 3 : M1 1 : M1 2 : M1 1 : M1 2
+    \ orange brown ltred grey1 grey2 ltgreen ltblue grey3
+    M1 2 : M1 1 : M1 1 : M1 1 : M1 3 : M1 2 : M1 3 : M1 3
+\ C64 colour -> MODE 2 palette entry (split.asm PAL_PANEL2: 1 green,
+\ 2 red, 3 cyan, 4 blue, 5 magenta, 8 yellow, 10 white) mask
+MACRO M2 e
+    EQUB (((e AND 8) <> 0) AND &C0) OR (((e AND 4) <> 0) AND &30) OR (((e AND 2) <> 0) AND &0C) OR (((e AND 1) <> 0) AND &03)
+ENDMACRO
+.cm2
+    M2 0 : M2 10 : M2 2 : M2 3 : M2 5 : M2 1 : M2 4 : M2 8
+    M2 8 : M2 2 : M2 5 : M2 4 : M2 10 : M2 1 : M2 3 : M2 10
+
+.cell_lo
+    FOR i, 0, 159 : EQUB LO(PANEL_ADDR + (i DIV 40) * ROW_BYTES + (i MOD 40) * 16) : NEXT
+.cell_hi
+    FOR i, 0, 159 : EQUB HI(PANEL_ADDR + (i DIV 40) * ROW_BYTES + (i MOD 40) * 16) : NEXT
+.cell_row
+    FOR i, 0, 159 : EQUB i DIV 40 : NEXT
+
+\ Not ported yet (step 8): Gilby's death. For now the bars refill.
+.reasonGilbyDied EQUB 0
+.GilbyDied
+    JMP InitializeEnergyBars
+energyChangeCounter = tmpc
+gilbyIsOverLand = g_over_land
+
+INCLUDE "build/panel_data.asm"
+\ ---- C64 iridisalpha.asm lines 2874-2891
+\-------------------------------------------------------
+\ DrawPlanetProgressPointers
+\-------------------------------------------------------
+.DrawPlanetProgressPointers
+    LDX #&0A
+    LDA #&20
+.b523C
+    STA PANEL_CH + 29,X
+    STA PANEL_CH + 149,X
+    DEX
+    BNE b523C
+
+    LDX topPlanetPointerIndex
+    LDY planetProgressPointersOffsets,X
+    LDA #&98 \ Top world progress pointer
+    STA PANEL_CH + 29,Y
+    LDX bottomPlanetPointerIndex
+    LDY planetProgressPointersOffsets,X
+    LDA #&99 \ Bottom world progress pointer
+    STA PANEL_CH + 149,Y
+    RTS
+\ ---- C64 iridisalpha.asm lines 2906-2907
+.controlPanelIsGrey
+    EQUB &01
+.planetProgressPointersOffsets
+    EQUB &01,&03,&05,&07,&09
+\ ---- C64 iridisalpha.asm lines 2908-3021
+
+\-------------------------------------------------------
+\ UpdateControlPanelColors
+\-------------------------------------------------------
+.UpdateControlPanelColors
+    LDA gilbyVerticalPositionUpperPlanet
+    CMP #&50
+    BMI b52A7
+    LDA #&01
+    STA controlPanelColorDoesntNeedUpdating
+.b5290
+    RTS
+
+.RestoreControlPanelColors
+    LDA controlPanelIsGrey
+    BEQ b5290
+
+    LDX #&A0
+.b5298
+    LDA controlPanelColors - &01,X
+    STA PANEL_COL - 1,X
+    DEX
+    BNE b5298
+
+    LDA #&00
+    STA controlPanelIsGrey
+.b52A6
+    RTS
+
+.b52A7
+    LDA controlPanelIsGrey
+    BNE b52A6
+    LDA #&02
+    STA controlPanelColorDoesntNeedUpdating
+    RTS
+
+.ResetControlPanelToGrey
+    LDX #&A0
+    LDA #GRAY1
+.b52B6
+    STA PANEL_COL - 1,X
+    DEX
+    BNE b52B6
+    LDA #&01
+    STA controlPanelIsGrey
+    RTS
+
+\-------------------------------------------------------
+\ UpdateControlPanelColor
+\-------------------------------------------------------
+.UpdateControlPanelColor
+    LDY #&00
+    STY controlPanelColorDoesntNeedUpdating
+    CMP #&01
+    BEQ RestoreControlPanelColors
+    BNE ResetControlPanelToGrey
+
+.controlPanelColorDoesntNeedUpdating
+    EQUB &00
+
+screenTmpPtrLo = &BA
+screenTmpPtrHi = &BB
+\-------------------------------------------------------
+\ WriteInitialWarpStateToScreen
+\ Writes storage for top and bottom planets to $0763 and $07B3
+\-------------------------------------------------------
+.WriteInitialWarpStateToScreen
+    LDA #HI(PANEL_CH + 27)
+    STA screenTmpPtrHi \ Actually the hi ptr here
+    LDA #LO(PANEL_CH + 27)
+    STA screenTmpPtrLo \ Actually the lo ptr here
+
+    \ For the top planet
+    LDX topPlanetPointerIndex
+    JSR UpdateWarpStateOnScreen
+
+    \ For the bottom planet
+    LDA #LO(PANEL_CH + 107)
+    STA screenTmpPtrLo
+    LDX bottomPlanetPointerIndex
+
+\-------------------------------------------------------
+\ UpdateWarpStateOnScreen
+\-------------------------------------------------------
+.UpdateWarpStateOnScreen
+    TXA
+    ASL A
+    ASL A
+    CLC
+    ADC #&9A
+    LDY #&00
+    STA (screenTmpPtrLo),Y
+    LDY #&28
+    CLC
+    ADC #&01
+    STA (screenTmpPtrLo),Y
+    LDY #&01
+    CLC
+    ADC #&01
+    STA (screenTmpPtrLo),Y
+    LDY #&29
+    CLC
+    ADC #&01
+    STA (screenTmpPtrLo),Y
+    LDA #HI(PANEL_COL)          \ C64: colour RAM, $DB
+    STA screenTmpPtrHi
+    LDA warpEffectForPlanet,X
+    LDY #&00
+    STA (screenTmpPtrLo),Y
+    INY
+    STA (screenTmpPtrLo),Y
+    LDY #&28
+    STA (screenTmpPtrLo),Y
+    INY
+    STA (screenTmpPtrLo),Y
+    LDA #HI(PANEL_CH)           \ C64: back to screen RAM's page
+    STA screenTmpPtrHi
+    RTS
+
+.warpEffectForPlanet
+    EQUB &07,&04,&0E,&08,&0A
+\ ---- C64 iridisalpha.asm lines 3026-3107
+\-------------------------------------------------------
+\ UpdateScores
+\-------------------------------------------------------
+.UpdateScores
+    LDA pointsEarnedTopPlanetByte2
+    BNE b532F
+    LDA pointsEarnedTopPlanetByte1
+    BEQ b5350
+
+    \ Update the top planet score
+.b532F
+    LDX #&06
+.b5331
+    INC PANEL_CH + 12,X
+    LDA PANEL_CH + 12,X
+    CMP #&3A
+    BNE b5343
+    LDA #&30
+    STA PANEL_CH + 12,X
+    DEX
+    BNE b5331
+
+.b5343
+    DEC pointsEarnedTopPlanetByte1
+    LDA pointsEarnedTopPlanetByte1
+    CMP #&FF
+    BNE b5350
+    DEC pointsEarnedTopPlanetByte2
+
+.b5350
+    LDA pointsEarnedBottomPlanetByte2
+    BNE b535A
+    LDA pointsEarnedBottomPlanetByte1
+    BEQ b537B
+
+    \ Update the bottom planet score.
+.b535A
+    LDX #&06
+.b535C
+    INC PANEL_CH + 132,X
+    LDA PANEL_CH + 132,X
+    CMP #&3A
+    BNE b536E
+    LDA #&30
+    STA PANEL_CH + 132,X
+    DEX
+    BNE b535C
+.b536E
+    DEC pointsEarnedBottomPlanetByte1
+    LDA pointsEarnedBottomPlanetByte1
+    CMP #&FF
+    BNE b537B
+    DEC pointsEarnedBottomPlanetByte2
+.b537B
+    RTS
+
+\-------------------------------------------------------
+\ InitializeEnergyBars
+\-------------------------------------------------------
+.InitializeEnergyBars
+    LDX #&03
+    STX currEnergyTop
+    STX currEnergyBottom
+.b5384
+    LDA #&80 \ Char for energy bars
+    STA PANEL_CH + 43,X
+    STA PANEL_CH + 83,X
+    LDA #&20
+    STA PANEL_CH + 47,X
+    STA PANEL_CH + 87,X
+    DEX
+    CPX #&FF
+    BNE b5384
+
+    STA PANEL_CH + 51
+    STA PANEL_CH + 91
+    LDA #&00
+    STA currCoreEnergyLevel
+    LDX #&0E
+    LDA #&20
+.b53A8
+    STA PANEL_CH + 92,X
+    DEX
+    BNE b53A8
+    LDA #&87
+    STA PANEL_CH + 93
+.b53B3
+    RTS
+
+.currEnergyTop
+    EQUB &03
+.currEnergyBottom
+    EQUB &03
+.currCoreEnergyLevel
+    EQUB &00
+\ ---- C64 iridisalpha.asm lines 3110-3323
+\-------------------------------------------------------
+\ DecreaseEnergyStorage
+\-------------------------------------------------------
+.DecreaseEnergyStorage
+    DEC updateEnergyStorageInterval
+    BNE b53B3
+    LDA #&04
+    STA updateEnergyStorageInterval
+
+    LDA extraAmountToDecreaseEnergyByTopPlanet
+    BEQ UpdateEnergyStorageBottomPlanet
+
+    \Color the 'Energy' label.
+    DEC extraAmountToDecreaseEnergyByTopPlanet
+    LDX extraAmountToDecreaseEnergyByTopPlanet
+    LDA energyLabelColors,X
+    LDY #&04
+.b53D3
+    STA PANEL_COL + 2,Y
+    DEY
+    BNE b53D3
+
+    LDX currEnergyTop
+    INC PANEL_CH + 43,X
+    LDA PANEL_CH + 43,X
+    CMP #&88
+    BNE UpdateEnergyStorageBottomPlanet
+    LDA #&20
+    STA PANEL_CH + 43,X
+    DEX
+    STX currEnergyTop
+    CPX #&FF
+    BNE UpdateEnergyStorageBottomPlanet
+
+.GilbyDiedBecauseEnergyDepleted
+    LDA #&00
+    STA reasonGilbyDied \ Energy Depleted
+    JMP GilbyDied
+    \ Returns
+
+.UpdateEnergyStorageBottomPlanet
+    LDA extraAmountToDecreaseEnergyByBottomPlanet
+    BEQ b542B
+
+    DEC extraAmountToDecreaseEnergyByBottomPlanet
+    LDX extraAmountToDecreaseEnergyByBottomPlanet
+
+    LDA energyLabelColors,X
+    LDY #&04
+.b540B
+    STA PANEL_COL + 122,Y
+    DEY
+    BNE b540B
+
+    LDX currEnergyBottom
+    INC PANEL_CH + 83,X
+    LDA PANEL_CH + 83,X
+    CMP #&88
+    BNE b542B
+    LDA #&20
+    STA PANEL_CH + 83,X
+    DEX
+    STX currEnergyBottom
+    CPX #&FF
+    BEQ GilbyDiedBecauseEnergyDepleted
+.b542B
+    RTS
+
+.energyLabelColors
+    EQUB WHITE,BLUE,RED,PURPLE,GREEN,CYAN,YELLOW,WHITE
+    EQUB BLACK,BLUE,RED,PURPLE,GREEN,CYAN,YELLOW,WHITE
+    EQUB BLUE
+.updateEnergyStorageInterval
+    EQUB &01
+
+\-------------------------------------------------------
+\ DepleteEnergyTop
+\-------------------------------------------------------
+.DepleteEnergyTop
+    STX temporaryStorageForXRegister
+    LDX currEnergyTop
+    INC PANEL_CH + 43,X
+    LDA PANEL_CH + 43,X
+    CMP #&88
+    BNE b547B
+    LDA #&20
+    STA PANEL_CH + 43,X
+    DEX
+    STX currEnergyTop
+    CPX #&FF
+    BNE b547B
+.b545B
+    JMP GilbyDiedBecauseEnergyDepleted
+
+\-------------------------------------------------------
+\ DepleteEnergyBottom
+\-------------------------------------------------------
+.DepleteEnergyBottom
+    STX temporaryStorageForXRegister
+    LDX currEnergyBottom
+    INC PANEL_CH + 83,X
+    LDA PANEL_CH + 83,X
+    CMP #&88
+    BNE b547B
+    LDA #&20
+    STA PANEL_CH + 83,X
+    DEX
+    STX currEnergyBottom
+    CMP #&FF
+    BEQ b545B
+.b547B
+    LDX temporaryStorageForXRegister
+    RTS
+
+\-------------------------------------------------------
+\ GilbyDiesFromExcessEnergy
+\-------------------------------------------------------
+.GilbyDiesFromExcessEnergy
+    LDA #&01
+    STA reasonGilbyDied \ Overload (too much energy)
+    JMP GilbyDied
+
+\-------------------------------------------------------
+\ IncreaseEnergyTop
+\-------------------------------------------------------
+.IncreaseEnergyTop
+    STX temporaryStorageForXRegister
+    LDX currEnergyTop
+    DEC PANEL_CH + 43,X
+    LDA PANEL_CH + 43,X
+    CMP #&7F
+    BNE b547B
+    LDA #&80
+    STA PANEL_CH + 43,X
+    INX
+    STX currEnergyTop
+    CPX #&08
+    BEQ GilbyDiesFromExcessEnergy
+    LDA #&87
+    STA PANEL_CH + 43,X
+    BNE b547B
+
+\-------------------------------------------------------
+\ IncreaseEnergyBottom
+\-------------------------------------------------------
+.IncreaseEnergyBottom
+    STX temporaryStorageForXRegister
+    LDX currEnergyBottom
+    DEC PANEL_CH + 83,X
+    LDA PANEL_CH + 83,X
+    CMP #&7F
+    BNE b547B
+    LDA #&80
+    STA PANEL_CH + 83,X
+    INX
+    STX currEnergyBottom
+    CPX #&08
+    BEQ GilbyDiesFromExcessEnergy
+    LDA #&87
+    STA PANEL_CH + 83,X
+    BNE b547B
+
+\-------------------------------------------------------
+\ UpdateCoreEnergyLevel
+\-------------------------------------------------------
+.UpdateCoreEnergyLevel
+    LDX currCoreEnergyLevel
+    CPX #&FF
+    BNE UpdateCoreGraphic
+    INX
+    STX currCoreEnergyLevel
+    LDA #&87
+    STA PANEL_CH + 93
+.UpdateCoreGraphic
+    DEC PANEL_CH + 93,X
+    LDA PANEL_CH + 93,X
+    CMP #&7F
+    BNE ReturnFromCoreEnergyLevel
+    LDA #&80
+    STA PANEL_CH + 93,X
+    INX
+    CPX #&0E
+    BEQ MaybeEarnedBonusPhase
+
+.FinalizeLevelAndReturn
+    LDA #&87
+    STA PANEL_CH + 93,X
+    STX currCoreEnergyLevel
+    RTS
+
+.MaybeEarnedBonusPhase
+    LDA lowerPlanetActivated
+    BEQ EarnedBonusPhase
+    DEX
+    JMP FinalizeLevelAndReturn
+
+.EarnedBonusPhase
+    INC bonusPhaseEarned
+.ReturnFromCoreEnergyLevel
+    RTS
+
+.bonusPhaseEarned
+    EQUB &00
+\-------------------------------------------------------
+\ IncreaseCoreEnergyLevel
+\-------------------------------------------------------
+.IncreaseCoreEnergyLevel
+    LDX currCoreEnergyLevel
+    CPX #&FF
+    BEQ b5528
+    INC PANEL_CH + 93,X
+    LDA PANEL_CH + 93,X
+    CMP #&88
+    BNE ReturnFromCoreEnergyLevel
+    LDA #&20
+    STA PANEL_CH + 93,X
+    DEX
+    STX currCoreEnergyLevel
+    CPX #&FF
+    BNE ReturnFromCoreEnergyLevel
+.b5528
+    RTS
+
+\ ---- C64 iridisalpha.asm lines 3325-3393
+
+\-------------------------------------------------------
+\ UpdateCoreEnergyValues
+\-------------------------------------------------------
+.UpdateCoreEnergyValues
+    LDA gilbyIsOverLand
+    BNE b5530
+.b552F
+    RTS
+
+.b5530
+    LDA gilbyCurrentState
+    BNE b552F
+    LDA currEnergyTop
+    CMP #&04
+    BPL b5547
+    JSR IncreaseCoreEnergyLevel
+    BEQ b554D
+    JSR IncreaseEnergyTop
+    JMP b554D
+
+.b5547
+    JSR UpdateCoreEnergyLevel
+    JSR DepleteEnergyTop
+.b554D
+    LDA currEnergyBottom
+    CMP #&04
+    BPL b555C
+    JSR IncreaseCoreEnergyLevel
+    BEQ b552F
+    JMP IncreaseEnergyBottom
+
+.b555C
+    JSR UpdateCoreEnergyLevel
+    JMP DepleteEnergyBottom
+
+\-------------------------------------------------------
+\ IncreaseEnergyTopOnly
+\-------------------------------------------------------
+.IncreaseEnergyTopOnly
+    \ Byte 35; Energy increase multiplier.
+    LDY #35
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ NormalTopEnergyIncrease
+    STA energyChangeCounter
+.EnergyTopIncreaseLoop
+    JSR IncreaseEnergyTop
+    DEC energyChangeCounter
+    BNE EnergyTopIncreaseLoop
+    RTS
+
+.NormalTopEnergyIncrease
+    JMP IncreaseEnergyTop
+    \Returns
+
+\-------------------------------------------------------
+\ IncreaseEnergyBottomOnly
+\-------------------------------------------------------
+.IncreaseEnergyBottomOnly
+    \ Byte 35; Energy increase multiplier.
+    LDY #35
+    LDA (currentShipWaveDataLoPtr),Y
+    BEQ NormalBottomEnergyIncrease
+    STA energyChangeCounter
+.EnergyBottomIncreaseLoop
+    JSR IncreaseEnergyBottom
+    DEC energyChangeCounter
+    BNE EnergyBottomIncreaseLoop
+    RTS
+
+.NormalBottomEnergyIncrease
+    JMP IncreaseEnergyBottom
+    \Returns
+
+
+.game_end
+SAVE "GAME", game_start, game_end

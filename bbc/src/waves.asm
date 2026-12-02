@@ -438,18 +438,11 @@ transferToLowerPlanetSoundEffect = 0
 transferToUpperPlanetSoundEffect = 0
 
 \ Not ported yet: the control panel, energy and progress
-.DrawPlanetProgressPointers
-.IncreaseEnergyTopOnly
-.IncreaseEnergyBottomOnly
-.DecreaseEnergyStorage
-.UpdateCoreEnergyValues
 .ProcessGilbyExplosion
     RTS
 
 \ Level progress (the level number goes in levelDigitsTop/Bottom, as
 \ the C64 puts it on screen, for the panel to show when it is ported)
-.levelDigitsTop    EQUB &30, &30
-.levelDigitsBottom EQUB &30, &30
 
 \ ---- C64 iridisalpha.asm lines 3394-3632
 .updateLevelForBottomPlanet
