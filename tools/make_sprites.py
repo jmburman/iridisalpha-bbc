@@ -1,21 +1,24 @@
 """Turn C64 Iridis Alpha sprites into compiled MODE 2 sprite routines.
 
-Usage: python3 -I tools/make_sprites.py <out.asm>
+Usage: python3 -I tools/make_sprites.py <out.asm> <defs.asm> <boot.txt>
 
-Writes BeebAsm source, assembled at &9800 into sideways RAM bank 4 (after
-the planet data). It starts with a table of routine addresses:
+<out.asm> is BeebAsm source for the routines, in sideways RAM: bank 4 from
+&9800 (SPRITES, after the planet data), then banks 5, 6 and 7 from &8000
+(SPRITE5, SPRITE6, SPRITE7) as needed. Bank 4 starts with a table, indexed
+by image * 2 + shift, of 128 entries per row:
 
-  SPR_TABLE + 0       draw routine low bytes,  index = image * 2 + shift
-  SPR_TABLE + 32      draw routine high bytes
-  SPR_TABLE + 64      height in lines (from the first drawn line)
-  SPR_TABLE + 96      width in bytes for erasing (6, or 7 when shifted)
-  SPR_TABLE + 128     first drawn line, relative to the highest first line
-                      in the image's family, so frames of one animation
-                      stay lined up although blank lines are trimmed
-  SPR_TABLE + 160     sideways RAM bank the routine lives in
+  SPR_TABLE + &000    draw routine low bytes
+  SPR_TABLE + &080    draw routine high bytes
+  SPR_TABLE + &100    height in lines (from the first drawn line)
+  SPR_TABLE + &180    width in bytes for erasing (6, or 7 when shifted)
+  SPR_TABLE + &200    first drawn row of the C64 sprite minus 16, so that
+                      line = y + this, where y is the top of the 21-line
+                      sprite box plus 16 (keeps y positive)
+  SPR_TABLE + &300    last drawn row minus 16, for drawing upside down
+  SPR_TABLE + &280    sideways RAM bank the routine lives in
 
-Routines fill bank 4 from &9800 (SPRITES) and overflow into bank 5 from
-&8000 (SPRITE2).
+<defs.asm> gives IMG_<name> numbers for the program. <boot.txt> is the
+!BOOT that loads the planet and every sprite file.
 
 Each draw routine is straight-line code for one image at one pixel shift
 (MODE 2 has two pixels per byte, so odd x positions need their own copy).
@@ -34,26 +37,29 @@ import c64mem
 
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'c64', 'src', 'graphics')
 
-# (name, C64 sprite pointer, own logical colour, flipped vertically, family)
-# The lower planet's images are the upper ones upside down.
-IMAGES = [
-    ('GILBY_RIGHT', 0xD3, 6, False, 'gilby'),
-    ('GILBY_LEFT', 0xD1, 6, False, 'gilby'),
-    ('GILBY_RIGHT_LOW', 0xD3, 6, True, 'gilby_low'),
-    ('GILBY_LEFT_LOW', 0xD1, 6, True, 'gilby_low'),
-    ('SAUCER', 0xA0, 7, False, 'saucer'),
-    ('SAUCER_LOW', 0xA0, 7, True, 'saucer_low'),
-    # turning round: right, $D2, $CF (facing us), $D0, left
-    ('GILBY_TURN1', 0xD2, 6, False, 'gilby'),
-    ('GILBY_FRONT', 0xCF, 6, False, 'gilby'),
-    ('GILBY_TURN2', 0xD0, 6, False, 'gilby'),
-    ('GILBY_TURN1_LOW', 0xD2, 6, True, 'gilby_low'),
-    ('GILBY_FRONT_LOW', 0xCF, 6, True, 'gilby_low'),
-    ('GILBY_TURN2_LOW', 0xD0, 6, True, 'gilby_low'),
+# Gilby frames (C64 sprite pointers), in the order of constants.asm.
+# The lower planet draws the same routines upside down, by reading the
+# screen line table backwards (see draw_one in objects.asm).
+GILBY = [
+    ('LAND1', 0xC1), ('LAND2', 0xC2), ('LAND3', 0xC3), ('LAND4', 0xC4),
+    ('LAND5', 0xC5), ('LAND6', 0xC6), ('LAND7', 0xC7), ('LAND8', 0xC8),
+    ('LAND9', 0xC9), ('LAND10', 0xCA), ('LAND11', 0xCB),
+    ('TAKEOFF1', 0xCC), ('TAKEOFF2', 0xCD), ('TAKEOFF3', 0xCE),
+    ('TAKEOFF4', 0xCF), ('TAKEOFF5', 0xD0),
+    ('LEFT', 0xD1), ('TURNING', 0xD2), ('RIGHT', 0xD3),
 ]
 
-BANKS = [(4, 0x9800, 0xC000, 'SPRITES'), (5, 0x8000, 0xC000, 'SPRITE2')]
-TABLE_BYTES = 6 * 32
+# (name, C64 sprite pointer, own logical colour, flipped vertically)
+IMAGES = []
+for name, ptr in GILBY:
+    IMAGES.append(('GILBY_' + name, ptr, 6, False))
+IMAGES += [('SAUCER', 0xA0, 7, False)]
+
+BANKS = [(4, 0x9800, 0xC000, 'SPRITES'), (5, 0x8000, 0xC000, 'SPRITE5'),
+         (6, 0x8000, 0xC000, 'SPRITE6'), (7, 0x8000, 0xC000, 'SPRITE7')]
+ENTRIES = 128
+TABLE_BYTES = 7 * ENTRIES
+BOX_OFFSET = 16
 
 def code_size(lines):
     n = 1
@@ -121,20 +127,17 @@ def routine(label, lines):
     return code
 
 def main():
+    out_asm, out_defs, out_boot = sys.argv[1:4]
     mem, _ = c64mem.load([os.path.join(SRC, 'charset.asm'), os.path.join(SRC, 'sprites.asm')])
     images = []
-    for name, ptr, own, flip, family in IMAGES:
+    for name, ptr, own, flip in IMAGES:
         rows = pixels(mem, ptr, own, flip)
         used = [i for i, r in enumerate(rows) if any(p is not None for p in r)]
-        images.append((name, family, used[0], rows[used[0]:used[-1] + 1]))
-    top = {}
-    for name, family, first, rows in images:
-        top[family] = min(top.get(family, 99), first)
-    # place routines: bank 4 after the table, then bank 5
+        images.append((name, used[0], used[-1], rows[used[0]:used[-1] + 1]))
     bank_i, pc = 0, BANKS[0][1] + TABLE_BYTES
     bodies = [[] for _ in BANKS]
     entries = []
-    for name, family, first, rows in images:
+    for name, first, last, rows in images:
         for shift in (0, 1):
             lines = bytes_for(rows, shift)
             size = code_size(lines)
@@ -144,22 +147,37 @@ def main():
             pc += size
             label = 'spr_%s_%d' % (name.lower(), shift)
             bodies[bank_i] += routine(label, lines)
-            entries.append((label, len(rows), 6 + shift, first - top[family], BANKS[bank_i][0]))
-    out = ['\\ Generated by tools/make_sprites.py - do not edit.', '']
-    for idx, image in enumerate(images):
-        out.append('\\ image %d: %s' % (idx, image[0]))
-    pad = ''.join([', 0'] * (32 - len(entries)))
-    out += ['', 'ORG &9800', 'GUARD &C000', '.spr_start', '.spr_table']
-    for col in ('LO(%s)', 'HI(%s)'):
-        out.append('    EQUB ' + ', '.join(col % e[0] for e in entries) + pad)
-    for k in (1, 2, 3, 4):
-        out.append('    EQUB ' + ', '.join(str(e[k]) for e in entries) + pad)
+            entries.append((label, len(rows), 6 + shift, (first - BOX_OFFSET) & 0xFF,
+                            BANKS[bank_i][0], (last - BOX_OFFSET) & 0xFF))
+    assert len(entries) <= ENTRIES
+    pad = ''.join([', 0'] * (ENTRIES - len(entries)))
+    out = ['\\ Generated by tools/make_sprites.py - do not edit.', '',
+           'ORG &9800', 'GUARD &C000', '.spr_start', '.spr_table']
+    def rows_of(vals):
+        vals = list(vals) + ['0'] * (ENTRIES - len(entries))
+        return ['    EQUB ' + ', '.join(vals[i:i + 16]) for i in range(0, ENTRIES, 16)]
+    out += rows_of('LO(%s)' % e[0] for e in entries)
+    out += rows_of('HI(%s)' % e[0] for e in entries)
+    for k in (1, 2, 3, 4, 5):
+        out += rows_of(str(e[k]) for e in entries)
     out += bodies[0]
     out += ['.spr_end', 'SAVE "SPRITES", spr_start, spr_end', '']
-    if bodies[1]:
-        out += ['ORG &8000', 'GUARD &C000', '.spr2_start'] + bodies[1]
-        out += ['.spr2_end', 'SAVE "SPRITE2", spr2_start, spr2_end', '']
-    open(sys.argv[1], 'w').write('\n'.join(out))
+    boot = ['*SRLOAD PLANET1 8000 4', '*SRLOAD SPRITES 9800 4']
+    for i in range(1, len(BANKS)):
+        if not bodies[i]:
+            continue
+        bank, org, _, fname = BANKS[i]
+        out += ['CLEAR &8000, &C000', 'ORG &%04X' % org, 'GUARD &C000', '.%s_start' % fname.lower()]
+        out += bodies[i]
+        out += ['.%s_end' % fname.lower(), 'SAVE "%s", %s_start, %s_end' % (fname, fname.lower(), fname.lower()), '']
+        boot.append('*SRLOAD %s %04X %d' % (fname, org, bank))
+    boot.append('*RUN SLICE')
+    open(out_asm, 'w').write('\n'.join(out))
+    defs = ['\\ Generated by tools/make_sprites.py - do not edit.', '']
+    defs += ['IMG_%s = %d' % (img[0], i) for i, img in enumerate(images)]
+    defs += ['BOX_OFFSET = %d' % BOX_OFFSET, '']
+    open(out_defs, 'w').write('\n'.join(defs))
+    open(out_boot, 'w').write('\n'.join(boot) + '\n')
 
 if __name__ == '__main__':
     main()

@@ -9,77 +9,36 @@
 \ Each screen buffer remembers what it drew (er_*), because the buffer
 \ being drawn into last showed the sprites from two frames ago.
 
-SPR_TABLE = &9800
-SPR_LO    = SPR_TABLE
-SPR_HI    = SPR_TABLE + 32
-SPR_H     = SPR_TABLE + 64
-SPR_W     = SPR_TABLE + 96
-SPR_FIRST = SPR_TABLE + 128
-SPR_BANK  = SPR_TABLE + 160
-
-\ Image numbers, in the order make_sprites.py lists them
-IMG_GILBY_RIGHT     = 0
-IMG_GILBY_LEFT      = 1
-IMG_GILBY_RIGHT_LOW = 2
-IMG_GILBY_LEFT_LOW  = 3
-IMG_SAUCER          = 4
-IMG_SAUCER_LOW      = 5
-IMG_GILBY_TURN1     = 6     \ $D2
-IMG_GILBY_FRONT     = 7     \ $CF, facing the player
-IMG_GILBY_TURN2     = 8     \ $D0
-IMG_GILBY_TURN1_LOW = 9
-IMG_GILBY_FRONT_LOW = 10
-IMG_GILBY_TURN2_LOW = 11
+SPR_TABLE = &9800       \ see tools/make_sprites.py; image numbers are in
+SPR_LO    = SPR_TABLE           \ build/sprite_defs.asm
+SPR_HI    = SPR_TABLE + &80
+SPR_H     = SPR_TABLE + &100
+SPR_W     = SPR_TABLE + &180
+SPR_FIRST = SPR_TABLE + &200
+SPR_BANK  = SPR_TABLE + &280
+SPR_LAST  = SPR_TABLE + &300
 
 NUM_OBJ  = 8            \ 0 = Gilby, 1 = lower Gilby, 2-4 saucers, 5-7 lower saucers
-GILBY_H  = 14           \ lines the Gilby frames span, all lined up
-SAUCER_H = 6
-SKY_LINES = 48          \ lines in each sky
-GILBY_LOW_Y = 52        \ Gilby's lowest flying position, down into the
-                        \ planet band as far as on the C64 (raster $6E)
-LOW_MIRROR = 175        \ upper line L shows as lower line LOW_MIRROR - L
 MAX_X    = 160 - 14     \ widest sprite is 7 bytes when shifted
-
-KEY_UP   = &B8          \ @ (INKEY -72)
-KEY_UP2  = &B7          \ : (INKEY -73)
-KEY_UP3  = &99          \ , (INKEY -103)
-KEY_DOWN = &97          \ / (INKEY -105)
+LOW_MIRROR = 187        \ lower y = LOW_MIRROR - upper y mirrors a sprite box
+                        \ about the middle of the screen (display line
+                        \ L shows as 175 - L)
+SAUCER_TOP = 12         \ saucer y range: drawn lines 2 to 45
+SAUCER_BOTTOM = 50
 
 \ ---------------------------------------------------------------
 \ Per frame: move everything, then erase and redraw the hidden buffer
 
 .update_objects
 {
-    \ Gilby: up with @ (or : or ,), down with /; faces the way of the last Z/X press
-    LDX #KEY_UP : JSR key_down : BEQ up
-    LDX #KEY_UP2 : JSR key_down : BEQ up
-    LDX #KEY_UP3 : JSR key_down : BNE not_up
-.up
-    LDA obj_y : CMP #2 : BCC not_up
-    DEC obj_y : DEC obj_y
-.not_up
-    LDA #&81 : LDX #KEY_DOWN : LDY #&FF : JSR OSBYTE
-    CPX #&FF : BNE not_down
-    LDA obj_y : CMP #GILBY_LOW_Y : BCS not_down
-    INC obj_y : INC obj_y
-.not_down
-    \ Turning round goes through the C64's five frames, one step every
-    \ other frame: turn_pos 0 = facing right ... 4 = facing left
-    INC turn_tick
-    LDA turn_tick : AND #1 : BNE turn_done
-    LDA facing : BEQ to_right
-    LDA turn_pos : CMP #4 : BEQ turn_done
-    INC turn_pos
-    BNE turn_done
-.to_right
-    LDA turn_pos : BEQ turn_done
-    DEC turn_pos
-.turn_done
-    LDY turn_pos
-    LDA turn_upper,Y : STA obj_img
-    LDA turn_lower,Y : STA obj_img+1
-    \ Gilby x leads the way a little at speed: 67 + speed
-    CLC : LDA #67 : ADC speed : STA obj_x
+    \ Gilby (gilby.asm), and the lower Gilby mirrored
+    JSR gilby_frame
+    LDA g_sprite : STA obj_img
+    TAX : LDA gilby_lower,X : STA obj_img+1
+    LDA g_y : SEC : SBC #58 - BOX_OFFSET : STA obj_y
+    LDA #GILBY_X : STA obj_x
+    \ the world scrolls at Gilby's speed (C64 sign: positive = left)
+    LDA #0 : SEC : SBC c_speed : STA speed
 
     \ Saucers: own drift, minus the world's movement, bouncing up and down
     LDX #2
@@ -98,10 +57,10 @@ KEY_DOWN = &97          \ / (INKEY -105)
     CLC : ADC #MAX_X + 1
 .x_ok
     STA obj_x,X
-    \ y bounce between 2 and SKY_LINES - SAUCER_H - 2
+    \ y bounce
     LDA obj_y,X : CLC : ADC obj_dy,X : STA obj_y,X
-    CMP #2 : BCC flip_dy
-    CMP #SKY_LINES - SAUCER_H - 2 : BCC y_ok
+    CMP #SAUCER_TOP : BCC flip_dy
+    CMP #SAUCER_BOTTOM : BCC y_ok
 .flip_dy
     LDA #0 : SEC : SBC obj_dy,X : STA obj_dy,X
 .y_ok
@@ -120,30 +79,17 @@ KEY_DOWN = &97          \ / (INKEY -105)
     BNE mirrors
     RTS
 
-\ The lower Gilby is upside down and faces the other way, so it runs
-\ through the frames in mirror order
-.turn_upper EQUB IMG_GILBY_RIGHT, IMG_GILBY_TURN1, IMG_GILBY_FRONT, IMG_GILBY_TURN2, IMG_GILBY_LEFT
-.turn_lower EQUB IMG_GILBY_LEFT_LOW, IMG_GILBY_TURN2_LOW, IMG_GILBY_FRONT_LOW, IMG_GILBY_TURN1_LOW, IMG_GILBY_RIGHT_LOW
-
-\ Z set if the key with INKEY code X is pressed
-.key_down
-    LDA #&81 : LDY #&FF : JSR OSBYTE
-    CPX #&FF
-    RTS
-
 \ object X+1 (or X+3 for saucers) = object X mirrored into the lower sky
 .mirror
     TXA : BNE saucer_pair
     LDY #1
-    LDA #GILBY_H : STA tmp
     BNE do_mirror
 .saucer_pair
     TXA : CLC : ADC #3 : TAY
-    LDA #SAUCER_H : STA tmp
-    LDA #IMG_SAUCER_LOW : STA obj_img,Y
+    LDA #IMG_SAUCER : STA obj_img,Y
 .do_mirror
     LDA #160 - 12 : SEC : SBC obj_x,X : STA obj_x,Y
-    LDA #LOW_MIRROR + 1 : SEC : SBC obj_y,X : SBC tmp : STA obj_y,Y
+    LDA #LOW_MIRROR : SEC : SBC obj_y,X : STA obj_y,Y
     RTS
 }
 
@@ -249,55 +195,84 @@ KEY_DOWN = &97          \ / (INKEY -105)
 \ pointers and ebase at the hidden buffer's own copies
 .select_tables
 {
-    LDA back : ASL A : CLC : ADC #HI(LINES0)
-    STA tlo+1 : STA sp_lines+1
+    LDA back : ASL A : ASL A : CLC : ADC #HI(LINES)
+    STA tlo+1
     ADC #1
-    STA thi+1 : STA sp_lineh+1
+    STA thi+1
     LDA back : ASL A : ASL A : ASL A : STA ebase
     RTS
 }
 
-\ Copy the line table template into both buffers' tables (at start-up)
+\ Fill both buffers' tables from the template: normal, and reversed
+\ (entry 255 - L for line L) for drawing upside down
 .init_tables
 {
     LDX #0
 .lp
-    LDA line_lo,X : STA LINES0,X : STA LINES1,X
-    LDA line_hi,X : STA LINES0 + &100,X : STA LINES1 + &100,X
+    TXA : EOR #&FF : TAY
+    LDA line_lo,X
+    STA LINES,X : STA LINES + &400,X
+    STA LINES + &200,Y : STA LINES + &600,Y
+    LDA line_hi,X
+    STA LINES + &100,X : STA LINES + &500,X
+    STA LINES + &300,Y : STA LINES + &700,Y
     INX
     BNE lp
-    LDA #0 : STA tlo : STA thi
+    LDA #0 : STA tlo : STA thi : STA trlo : STA trhi
     RTS
 }
 
 \ After sync_back: the band lines of the hidden buffer's tables follow its
-\ scroll offsets (up_ofs, lo_ofs)
+\ scroll offsets (up_ofs, lo_ofs). Only the Gilbies go over the bands:
+\ the upper one uses the normal table, the lower one (upside down) both.
+\ Each character row starts on a multiple of 8, so a row's 8 lines share
+\ a high byte and their low bytes never carry.
 .update_band_lines
 {
+    LDA tlo+1 : CLC : ADC #2 : STA trlo+1
+    ADC #1 : STA trhi+1
     JSR upper_ptr
     LDY #UPPER_LINE
-    JSR band
-    JSR lower_ptr
-    LDY #LOWER_LINE
-.band
     LDA #4 : STA rowc
-.row
+.urow
     LDX #8
     LDA ptr : STA tmp
-    LDA ptr+1 : STA tmp+1
-.ln
+.uln
     LDA tmp : STA (tlo),Y
-    LDA tmp+1 : STA (thi),Y
-    INC tmp : BNE nc : INC tmp+1
-.nc
+    LDA ptr+1 : STA (thi),Y
+    INC tmp
     INY
     DEX
-    BNE ln
+    BNE uln
+    JSR next_row
+    BNE urow
+
+    JSR lower_ptr
+    LDY #LOWER_LINE
+    LDA #4 : STA rowc
+.lrow
+    LDX #8
+    LDA ptr : STA tmp
+.lln
+    LDA tmp : STA (tlo),Y
+    LDA ptr+1 : STA (thi),Y
+    TYA : EOR #&FF : TAY
+    LDA tmp : STA (trlo),Y
+    LDA ptr+1 : STA (trhi),Y
+    TYA : EOR #&FF : TAY
+    INC tmp
+    INY
+    DEX
+    BNE lln
+    JSR next_row
+    BNE lrow
+    RTS
+
+.next_row
     CLC
     LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
     LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
     DEC rowc
-    BNE row
     RTS
 }
 
@@ -328,12 +303,28 @@ KEY_DOWN = &97          \ / (INKEY -105)
     ASL A : ROL sp_x+1
     ASL A : ROL sp_x+1
     STA sp_x
-    \ line table pointers at y + the image's first drawn line
+    \ line table pointers. The lower planet's sprites (slots 1 and 5-7)
+    \ are drawn upside down by reading the table backwards: their sprite
+    \ row k lands on line y + 4 - k instead of y - 16 + k.
+    LDA slot : CMP #1 : BEQ flipped
+    CMP #5 : BCS flipped
     LDA obj_y,X : CLC : ADC SPR_FIRST,Y
+    STA sp_lines : STA sp_lineh : STA top_line
+    LDA tlo+1 : STA sp_lines+1
+    LDA thi+1 : STA sp_lineh+1
+    JMP record
+.flipped
+    \ start at the reversed table's index for the bottom line,
+    \ 255 - (y - 12 - first)
+    LDA #11 : SEC : SBC obj_y,X : CLC : ADC SPR_FIRST,Y
     STA sp_lines : STA sp_lineh
+    LDA obj_y,X : SEC : SBC #12 : SEC : SBC SPR_LAST,Y : STA top_line
+    LDA tlo+1 : CLC : ADC #2 : STA sp_lines+1
+    ADC #1 : STA sp_lineh+1
+.record
     \ remember it for erasing this buffer next time
     TXA : CLC : ADC ebase : TAX
-    LDA sp_lines : STA er_y,X
+    LDA top_line : STA er_y,X
     LDA sp_x : STA er_xl,X
     LDA sp_x+1 : STA er_xh,X
     LDA SPR_H,Y : STA er_h,X
@@ -342,7 +333,7 @@ KEY_DOWN = &97          \ / (INKEY -105)
     \ a Gilby: save what's underneath first
     LDA SPR_H,Y : STA rowc
     LDA SPR_W,Y : STA col
-    LDA sp_lines : STA eline
+    LDA top_line : STA eline
     TYA : PHA
     JSR save_rect
     PLA : TAY
@@ -374,10 +365,10 @@ KEY_DOWN = &97          \ / (INKEY -105)
 \ ---------------------------------------------------------------
 \ Object state: Gilby, lower Gilby, three saucers, three lower saucers
 
-.obj_img EQUB IMG_GILBY_RIGHT, IMG_GILBY_LEFT_LOW, IMG_SAUCER, IMG_SAUCER, IMG_SAUCER
-         EQUB IMG_SAUCER_LOW, IMG_SAUCER_LOW, IMG_SAUCER_LOW
+.obj_img EQUB IMG_GILBY_RIGHT, IMG_GILBY_LEFT, IMG_SAUCER, IMG_SAUCER, IMG_SAUCER
+         EQUB IMG_SAUCER, IMG_SAUCER, IMG_SAUCER
 .obj_x   EQUB 67, 81, 20, 70, 120, 0, 0, 0
-.obj_y   EQUB 30, 0, 6, 20, 34, 0, 0, 0
+.obj_y   EQUB 0, 0, 16, 30, 44, 0, 0, 0
 .obj_dx  EQUB 0, 0, 1, LO(-1), 2, 0, 0, 0
 .obj_dy  EQUB 0, 0, 1, LO(-1), 1, 0, 0, 0
 
@@ -394,8 +385,8 @@ KEY_DOWN = &97          \ / (INKEY -105)
 SPARE = &0900           \ RS423 and cassette buffers, unused here
 UPPER_LINE = 48         \ first display line of each band
 LOWER_LINE = 96
-LINES0 = &1200          \ buffer 0's line tables: lo page, then hi page
-LINES1 = &1400          \ buffer 1's
+LINES  = &1200          \ line tables, 4 pages per buffer (&1200-&19FF):
+                        \ lo, hi, reversed lo, reversed hi
 ALIGN &100
 .line_lo
     FOR l, 0, 255

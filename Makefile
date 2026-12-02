@@ -12,11 +12,11 @@ build/planet1.bin: tools/make_planet.py tools/c64mem.py c64/src/graphics/planet_
 	mkdir -p build
 	$(PYTHON) -I tools/make_planet.py 1 $@
 
-build/sprites.asm: tools/make_sprites.py tools/c64mem.py c64/src/graphics/sprites.asm c64/src/graphics/charset.asm
+build/sprites.asm build/sprite_defs.asm build/boot.txt: tools/make_sprites.py tools/c64mem.py c64/src/graphics/sprites.asm c64/src/graphics/charset.asm
 	mkdir -p build
-	$(PYTHON) -I tools/make_sprites.py $@
+	$(PYTHON) -I tools/make_sprites.py build/sprites.asm build/sprite_defs.asm build/boot.txt
 
-$(SSD): bbc/src/*.asm bbc/boot.txt build/planet1.bin build/sprites.asm
+$(SSD): bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt
 	mkdir -p build
 	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
 

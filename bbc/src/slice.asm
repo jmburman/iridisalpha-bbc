@@ -10,8 +10,8 @@
 \ (full redraw) therefore happens out of sight. Normally there are none:
 \ see the twin rings in split_defs.asm.
 \
-\ Keys: Z = fly left, X = fly right (speed builds up while held),
-\ @ (or : or ,) = up, / = down.
+\ Keys: Z = left, X = right, @ (or : or ,) = up, / = down, RETURN = fire
+\ (stop over land and hold fire to land). See gilby.asm.
 \
 \ Needs PLANET1 (tools/make_planet.py) at &8000 and SPRITES
 \ (tools/make_sprites.py) at &9800 in sideways RAM bank 4, and SPRITE2
@@ -23,6 +23,7 @@ ROMSEL  = &FE30
 ROMSEL_COPY = &F4
 
 INCLUDE "bbc/src/split_defs.asm"
+INCLUDE "build/sprite_defs.asm"
 
 DATA_BANK = 4
 TILES_UP  = &8000       \ 64 tiles x 16 bytes
@@ -31,10 +32,7 @@ MAP       = &8800       \ 4 layers x &400 char codes (0-63)
 PLANET_BYTES = 984 * 2  \ surface length in byte columns
 
 
-KEY_Z     = &9E         \ INKEY -98
-KEY_X     = &BD         \ INKEY -67
 
-MAX_SPEED = 24          \ in 1/16 byte per frame: 1.5 bytes/frame max
 
 \ zero page
 ptr     = &70           \ screen pointer
@@ -62,16 +60,16 @@ sp_vec  = &96           \ 2: sprite routine address
 moved   = &98           \ signed: byte columns the world moved this frame
 slot    = &99
 ebase   = &9A
-facing  = &9B           \ 0 = Gilby faces right, 1 = left (last key pressed)
-turn_pos = &9C          \ Gilby's turning frame, 0 (right) to 4 (left)
-turn_tick = &9D
 tlo     = &9E           \ 2: hidden buffer's line table, low bytes
 thi     = &A0           \ 2: and high bytes
 eline   = &A2           \ line being erased or saved
+trlo    = &A3           \ 2: hidden buffer's reversed line table, low bytes
+trhi    = &A5           \ 2: and high bytes
+top_line = &A7          \ top display line of the sprite being drawn
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
-ORG &1900
+ORG &1A00               \ &0E00-&19FF: sprite save areas and line tables
 GUARD &3000
 
 .start
@@ -90,7 +88,7 @@ GUARD &3000
     LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
     CLI
 
-    LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1 : STA facing : STA turn_pos
+    LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
     JSR init_tables
 
     \ Build both buffers: shadow first (MODE 2 only cleared main RAM)
@@ -110,7 +108,6 @@ GUARD &3000
     JSR split_start
 
 .main_loop
-    JSR read_keys
     JSR move_world
     JSR update_objects
     JSR select_tables
@@ -125,47 +122,7 @@ GUARD &3000
 
 INCLUDE "bbc/src/split.asm"
 INCLUDE "bbc/src/objects.asm"
-
-\ ---------------------------------------------------------------
-\ Controls
-
-.read_keys
-{
-    LDA #&81 : LDX #KEY_Z : LDY #&FF : JSR OSBYTE
-    CPX #&FF
-    BNE not_left
-    LDA #1 : STA facing         \ turn at once, even while still moving right
-    LDA speed
-    CMP #LO(-MAX_SPEED)
-    BEQ done
-    DEC speed
-    JMP done
-.not_left
-    LDA #&81 : LDX #KEY_X : LDY #&FF : JSR OSBYTE
-    CPX #&FF
-    BNE not_right
-    LDA #0 : STA facing
-    LDA speed
-    CMP #MAX_SPEED
-    BEQ done
-    INC speed
-    JMP done
-.not_right
-    \ no key: drift back towards a standstill every 4 frames
-    INC decay
-    LDA decay
-    AND #3
-    BNE done
-    LDA speed
-    BEQ done
-    BMI neg
-    DEC speed
-    JMP done
-.neg
-    INC speed
-.done
-    RTS
-}
+INCLUDE "bbc/src/gilby.asm"
 
 \ ---------------------------------------------------------------
 \ Double-buffering
