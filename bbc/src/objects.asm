@@ -41,7 +41,7 @@ KEY_DOWN = &97          \ / (INKEY -105)
 
 .update_objects
 {
-    \ Gilby: up with @ (or : or ,), down with /; faces the way the world moves
+    \ Gilby: up with @ (or : or ,), down with /; faces the way of the last Z/X press
     LDX #KEY_UP : JSR key_down : BEQ up
     LDX #KEY_UP2 : JSR key_down : BEQ up
     LDX #KEY_UP3 : JSR key_down : BNE not_up
@@ -54,8 +54,8 @@ KEY_DOWN = &97          \ / (INKEY -105)
     LDA obj_y : CMP #SKY_LINES - GILBY_H - 1 : BCS not_down
     INC obj_y : INC obj_y
 .not_down
-    LDA speed : BEQ keep_facing
-    BMI face_left
+    LDA facing
+    BNE face_left
     LDA #IMG_GILBY_RIGHT : STA obj_img
     LDA #IMG_GILBY_LEFT_LOW : STA obj_img+1
     BNE keep_facing

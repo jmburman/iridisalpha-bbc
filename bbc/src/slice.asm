@@ -62,6 +62,7 @@ sp_vec  = &96           \ 2: sprite routine address
 moved   = &98           \ signed: byte columns the world moved this frame
 slot    = &99
 ebase   = &9A
+facing  = &9B           \ 0 = Gilby faces right, 1 = left (last key pressed)
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
@@ -84,7 +85,7 @@ GUARD &3000
     LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
     CLI
 
-    LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
+    LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1 : STA facing
     LDA #HI(line_lo) : STA sp_lines+1
     LDA #HI(line_hi) : STA sp_lineh+1
 
@@ -127,6 +128,7 @@ INCLUDE "bbc/src/objects.asm"
     LDA #&81 : LDX #KEY_Z : LDY #&FF : JSR OSBYTE
     CPX #&FF
     BNE not_left
+    LDA #1 : STA facing         \ turn at once, even while still moving right
     LDA speed
     CMP #LO(-MAX_SPEED)
     BEQ done
@@ -136,6 +138,7 @@ INCLUDE "bbc/src/objects.asm"
     LDA #&81 : LDX #KEY_X : LDY #&FF : JSR OSBYTE
     CPX #&FF
     BNE not_right
+    LDA #0 : STA facing
     LDA speed
     CMP #MAX_SPEED
     BEQ done
