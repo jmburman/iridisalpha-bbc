@@ -65,6 +65,9 @@ ebase   = &9A
 facing  = &9B           \ 0 = Gilby faces right, 1 = left (last key pressed)
 turn_pos = &9C          \ Gilby's turning frame, 0 (right) to 4 (left)
 turn_tick = &9D
+tlo     = &9E           \ 2: hidden buffer's line table, low bytes
+thi     = &A0           \ 2: and high bytes
+eline   = &A2           \ line being erased or saved
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
@@ -88,8 +91,7 @@ GUARD &3000
     CLI
 
     LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1 : STA facing : STA turn_pos
-    LDA #HI(line_lo) : STA sp_lines+1
-    LDA #HI(line_hi) : STA sp_lineh+1
+    JSR init_tables
 
     \ Build both buffers: shadow first (MODE 2 only cleared main RAM)
     LDA #1 : STA back
@@ -111,8 +113,10 @@ GUARD &3000
     JSR read_keys
     JSR move_world
     JSR update_objects
+    JSR select_tables
+    JSR erase_objects           \ before scrolling: Gilby restores band bytes
     JSR sync_back
-    JSR erase_objects
+    JSR update_band_lines
     JSR plot_stars
     JSR draw_objects
     LDA #19 : JSR OSBYTE        \ wait for vsync

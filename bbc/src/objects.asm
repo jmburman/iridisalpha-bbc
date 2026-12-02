@@ -35,6 +35,8 @@ NUM_OBJ  = 8            \ 0 = Gilby, 1 = lower Gilby, 2-4 saucers, 5-7 lower sau
 GILBY_H  = 14           \ lines the Gilby frames span, all lined up
 SAUCER_H = 6
 SKY_LINES = 48          \ lines in each sky
+GILBY_LOW_Y = 52        \ Gilby's lowest flying position, down into the
+                        \ planet band as far as on the C64 (raster $6E)
 LOW_MIRROR = 175        \ upper line L shows as lower line LOW_MIRROR - L
 MAX_X    = 160 - 14     \ widest sprite is 7 bytes when shifted
 
@@ -58,7 +60,7 @@ KEY_DOWN = &97          \ / (INKEY -105)
 .not_up
     LDA #&81 : LDX #KEY_DOWN : LDY #&FF : JSR OSBYTE
     CPX #&FF : BNE not_down
-    LDA obj_y : CMP #SKY_LINES - GILBY_H - 1 : BCS not_down
+    LDA obj_y : CMP #GILBY_LOW_Y : BCS not_down
     INC obj_y : INC obj_y
 .not_down
     \ Turning round goes through the C64's five frames, one step every
@@ -145,12 +147,16 @@ KEY_DOWN = &97          \ / (INKEY -105)
     RTS
 }
 
-\ Zero what the hidden buffer showed last time
+\ Remove what the hidden buffer showed last time, newest first. The
+\ Gilbies (slots 0 and 1) can fly over the planets, so they put back the
+\ bytes saved from under them; the saucers stay in the black sky and are
+\ simply zeroed. This must run before sync_back scrolls the buffer, while
+\ the band memory still matches the saved bytes.
 .erase_objects
 {
-    LDA back : ASL A : ASL A : ASL A : STA ebase
     LDX #NUM_OBJ - 1
 .obj
+    STX slot
     TXA : CLC : ADC ebase : TAY
     LDA er_h,Y : BNE used
     JMP next
@@ -159,35 +165,26 @@ KEY_DOWN = &97          \ / (INKEY -105)
     LDA er_w,Y : STA col        \ 6 or 7 bytes wide
     LDA er_xl,Y : STA sp_x
     LDA er_xh,Y : STA sp_x+1
-    LDA er_y,Y : STA sp_lines
+    LDA er_y,Y : STA eline
     LDA #0 : STA er_h,Y
-    STX slot
-    LDX sp_lines
-    LDA col : CMP #7 : BNE line6
-    JMP line7
-.line6
+    CPX #2 : BCS zero_line
+    JSR restore_rect
+    JMP done_obj
+.zero_line
+    LDY eline
     CLC
-    LDA line_lo,X : ADC sp_x : STA ptr
-    LDA line_hi,X : ADC sp_x+1 : STA ptr+1
+    LDA (tlo),Y : ADC sp_x : STA ptr
+    LDA (thi),Y : ADC sp_x+1 : STA ptr+1
     LDA #0
+    LDX col : CPX #7 : BNE z6
+    LDY #48 : STA (ptr),Y
+.z6
     FOR c, 5, 0, -1
         LDY #c * 8 : STA (ptr),Y
     NEXT
-    INX
+    INC eline
     DEC rowc
-    BNE line6
-    JMP done_obj
-.line7
-    CLC
-    LDA line_lo,X : ADC sp_x : STA ptr
-    LDA line_hi,X : ADC sp_x+1 : STA ptr+1
-    LDA #0
-    FOR c, 6, 0, -1
-        LDY #c * 8 : STA (ptr),Y
-    NEXT
-    INX
-    DEC rowc
-    BNE line7
+    BNE zero_line
 .done_obj
     LDX slot
 .next
@@ -198,10 +195,115 @@ KEY_DOWN = &97          \ / (INKEY -105)
     RTS
 }
 
+\ Save area for slot (0 or 1) in buffer back: one page each, &0E00-&11FF
+\ (A = &0E + back * 2 + slot)
+
+\ Put back the saved bytes under a Gilby (rowc lines, col bytes, from line
+\ eline at sp_x)
+.rs_line
+    LDY eline
+    CLC
+    LDA (tlo),Y : ADC sp_x : STA ptr
+    LDA (thi),Y : ADC sp_x+1 : STA ptr+1
+    LDA col : CMP #7 : BNE rs_units + 8
+.rs_units
+    FOR c, 6, 0, -1
+        LDY #c * 8 : LDA &0E00,X : STA (ptr),Y : INX
+    NEXT
+    INC eline
+    DEC rowc
+    BNE rs_line
+    RTS
+.restore_rect
+    LDA back : ASL A : ORA slot : CLC : ADC #&0E
+    FOR c, 0, 6
+        STA rs_units + c * 8 + 4
+    NEXT
+    LDX #0
+    JMP rs_line
+
+\ Save the bytes a Gilby is about to cover (same parameters)
+.sv_line
+    LDY eline
+    CLC
+    LDA (tlo),Y : ADC sp_x : STA ptr
+    LDA (thi),Y : ADC sp_x+1 : STA ptr+1
+    LDA col : CMP #7 : BNE sv_units + 8
+.sv_units
+    FOR c, 6, 0, -1
+        LDY #c * 8 : LDA (ptr),Y : STA &0E00,X : INX
+    NEXT
+    INC eline
+    DEC rowc
+    BNE sv_line
+    RTS
+.save_rect
+    LDA back : ASL A : ORA slot : CLC : ADC #&0E
+    FOR c, 0, 6
+        STA sv_units + c * 8 + 6
+    NEXT
+    LDX #0
+    JMP sv_line
+
+\ Per frame, before erasing: point the line tables, the sprite routines'
+\ pointers and ebase at the hidden buffer's own copies
+.select_tables
+{
+    LDA back : ASL A : CLC : ADC #HI(LINES0)
+    STA tlo+1 : STA sp_lines+1
+    ADC #1
+    STA thi+1 : STA sp_lineh+1
+    LDA back : ASL A : ASL A : ASL A : STA ebase
+    RTS
+}
+
+\ Copy the line table template into both buffers' tables (at start-up)
+.init_tables
+{
+    LDX #0
+.lp
+    LDA line_lo,X : STA LINES0,X : STA LINES1,X
+    LDA line_hi,X : STA LINES0 + &100,X : STA LINES1 + &100,X
+    INX
+    BNE lp
+    LDA #0 : STA tlo : STA thi
+    RTS
+}
+
+\ After sync_back: the band lines of the hidden buffer's tables follow its
+\ scroll offsets (up_ofs, lo_ofs)
+.update_band_lines
+{
+    JSR upper_ptr
+    LDY #UPPER_LINE
+    JSR band
+    JSR lower_ptr
+    LDY #LOWER_LINE
+.band
+    LDA #4 : STA rowc
+.row
+    LDX #8
+    LDA ptr : STA tmp
+    LDA ptr+1 : STA tmp+1
+.ln
+    LDA tmp : STA (tlo),Y
+    LDA tmp+1 : STA (thi),Y
+    INC tmp : BNE nc : INC tmp+1
+.nc
+    INY
+    DEX
+    BNE ln
+    CLC
+    LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
+    LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
+    DEC rowc
+    BNE row
+    RTS
+}
+
 \ Draw every object into the hidden buffer and remember it there
 .draw_objects
 {
-    LDA back : ASL A : ASL A : ASL A : STA ebase
     LDX #0
 .obj
     STX slot
@@ -236,6 +338,15 @@ KEY_DOWN = &97          \ / (INKEY -105)
     LDA sp_x+1 : STA er_xh,X
     LDA SPR_H,Y : STA er_h,X
     LDA SPR_W,Y : STA er_w,X
+    LDA slot : CMP #2 : BCS no_save
+    \ a Gilby: save what's underneath first
+    LDA SPR_H,Y : STA rowc
+    LDA SPR_W,Y : STA col
+    LDA sp_lines : STA eline
+    TYA : PHA
+    JSR save_rect
+    PLA : TAY
+.no_save
     LDA SPR_BANK,Y
     CMP #DATA_BANK
     BNE other_bank
@@ -277,9 +388,14 @@ KEY_DOWN = &97          \ / (INKEY -105)
 .er_h  SKIP 16
 .er_w  SKIP 16
 
-\ Screen address of each display line in the skies. Lines in the bands
-\ and the panel point at a spare page so a stray sprite can't hurt them.
+\ Template for the screen address of each display line. Band lines are
+\ filled in per buffer by update_band_lines; lines past the bottom sky
+\ point at a spare page so a stray sprite can't hurt the panel.
 SPARE = &0900           \ RS423 and cassette buffers, unused here
+UPPER_LINE = 48         \ first display line of each band
+LOWER_LINE = 96
+LINES0 = &1200          \ buffer 0's line tables: lo page, then hi page
+LINES1 = &1400          \ buffer 1's
 ALIGN &100
 .line_lo
     FOR l, 0, 255
