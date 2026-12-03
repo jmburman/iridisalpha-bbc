@@ -54,8 +54,8 @@ PAGES = [
         (YELLOW, 'SO FAR'),
         (GREEN, 'Planet 1, all 20 levels, title music,'),
         (GREEN, 'sound and attract mode. Planets 2 to 5'),
-        (GREEN, 'load from side 2: fly into a warp gate.'),
-        (GREEN, 'High scores are in. Hard mode is next.'),
+        (GREEN, 'load from side 2: use a warp gate.'),
+        (GREEN, 'High scores are in; hard mode is next.'),
     ]),
 ]
 

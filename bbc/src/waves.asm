@@ -244,14 +244,22 @@ gilbyCurrentState   = g_state
 {
     \ Gilby flew through a warp gate (gilby.asm): to the planet the
     \ progress pointer shows, if it is not the one we are on
-    LDA g_gate : CMP #&37 : BEQ gate            \ the gate's middle: &77, &7D
-    CMP #&3D : BNE no_gate
+    \ (the C64 only counts the gate's two middle characters, &77 and &7D;
+    \ all four, &75-&7F, are easier to hit at Gilby's speed)
+    LDA g_gate : CMP #&35 : BEQ gate
+    CMP #&37 : BEQ gate
+    CMP #&3D : BEQ gate
+    CMP #&3F : BNE no_gate
 .gate
     LDA #0 : STA g_gate
     LDA g_y : CMP #&50 : BCC no_gate    \ high up the panel is grey: no warp
     LDA levelEntrySequenceActive : ORA attractModeCountdown
     ORA gilbyHasJustDied : ORA levelRestartInProgress : BNE no_gate
-    LDX topPlanetPointerIndex : CPX warp_n : BEQ no_gate
+    LDX topPlanetPointerIndex : CPX warp_n : BNE go
+    LDA cheat : BEQ no_gate         \ (a cheat is on: the next planet, to try them)
+    LDX warp_n : INX : CPX #5 : BCC go
+    LDX #0
+.go
     LDA #0
     JMP flow_warp_to
 .no_gate
