@@ -15,4 +15,5 @@ INCLUDE "bbc/src/panel.asm"
 INCLUDE "bbc/src/hazel.asm"
 PUTFILE "build/planet1.bin", "PLANET1", &8000
 PUTFILE "build/title.bin", "TITLE", &3000
+PUTFILE "build/title2.bin", "TITLE2", &3000
 PUTTEXT "build/boot.txt", "!BOOT", 0

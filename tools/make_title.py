@@ -89,6 +89,70 @@ def main():
                 data[row * 640 + col * 8 + y] = b
     open(out_bin, 'wb').write(data)
 
+    # The title screen proper (TITLE2): rows 0-11 (lines 0-95: the stripes
+    # and the letters) in MODE 2's 16 colours, which title.asm switches to
+    # for them, then rows 12-23 as above in MODE 1 (the alpha, moved down
+    # to start at line 96, and the text). Logical colours in the top part:
+    # 0 black, 1 red, 2 yellow, 3 green, 4 cyan, 5 magenta, 6 blue, 8-13
+    # the six letters (their colours cycle), 14 white.
+    LOGO_ROWS = 12
+    p2 = [[0] * 320 for _ in range(256)]
+    stripe_colours = [1, 0, 2, 3, 4, 5, 6]         # 0: orange, alternate red/yellow
+    for r, c64row in enumerate(range(2, 9)):
+        for y in range(8):
+            if not (mem[y] & 1):
+                continue
+            c = stripe_colours[r] or (1 if y % 2 == 0 else 2)
+            for x in range(320):
+                p2[(c64row + ROW_OFFSET) * 8 + y][x] = c
+    def sprite2(canvas, ptr, sx, sy, multi, expand, colours, dy0=0):
+        base = ptr * 64 - 0x2000
+        for line in range(21):
+            bits = (mem[base + line * 3] << 16) | (mem[base + line * 3 + 1] << 8) | mem[base + line * 3 + 2]
+            for q in range(24):
+                if multi:
+                    c = colours[(bits >> (22 - 2 * (q // 2))) & 3]
+                else:
+                    c = colours[1] if bits & (1 << (23 - q)) else None
+                if c is None:
+                    continue
+                for dy in range(2 if expand else 1):
+                    for dx in range(2 if expand else 1):
+                        x = sx - 24 + q * (2 if expand else 1) + dx
+                        y = sy - 50 + line * (2 if expand else 1) + dy + ROW_OFFSET * 8 + dy0
+                        if 0 <= x < 320 and 0 <= y < 256:
+                            canvas[y][x] = c
+    for k, (ptr, x) in enumerate(letters):
+        sprite2(p2, ptr, x, 0x40, True, True, {0: None, 1: 14, 2: 8 + k, 3: 0})
+    # the alpha, 10 lines lower, in the MODE 1 part (white = 3)
+    p1 = [[0] * 320 for _ in range(256)]
+    sprite2(p1, 0xF5, 0xFF, 0x70, False, False, {1: 3}, dy0=10)
+    for y in range(LOGO_ROWS * 8, 256):
+        for x in range(320):
+            if px[y][x] == 3:
+                p1[y][x] = 3
+    data2 = bytearray(ROWS * 640)
+    for row in range(ROWS):
+        for col in range(80):
+            for y in range(8):
+                b = 0
+                if row < LOGO_ROWS:
+                    # MODE 2: two pixels a byte (160 wide); pixel p: bits 7-p, 5-p, 3-p, 1-p
+                    for q in range(2):
+                        c = p2[row * 8 + y][(col * 2 + q) * 2]
+                        for bit in range(4):
+                            if c & (8 >> bit):
+                                b |= 0x80 >> (q + 2 * bit)
+                else:
+                    for q in range(4):
+                        c = p1[row * 8 + y][col * 4 + q]
+                        if c & 2:
+                            b |= 0x80 >> q
+                        if c & 1:
+                            b |= 0x08 >> q
+                data2[row * 640 + col * 8 + y] = b
+    open(out_bin.replace('title.bin', 'title2.bin'), 'wb').write(data2)
+
     src = open(os.path.join(SRC, 'iridisalpha.asm'), encoding='latin-1').read()
     def table(name):
         a = src.index(name + ' ')

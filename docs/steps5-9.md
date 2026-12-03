@@ -1,6 +1,6 @@
 # Steps 5 to 9: from slice to a playable game
 
-Status 2026-12-03. Disc: `iridis-step12.ssd` (branch `claude/project-thread-svw3ps`).
+Status 2026-12-03. Disc: `iridis-step13.ssd` (branch `claude/project-thread-svw3ps`).
 
 The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
 its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
@@ -17,6 +17,7 @@ screen, and losing the last one shows the final score and goes back to the title
 | 8a | Gilby's death, explosion and background flash, lives, the restart and game over screens | `panel.asm`, `flow.asm` |
 | 7 | Sound effects | `sound.asm`, `sn.asm`, `tools/make_sound.py` |
 | 9 | Title screen and music, loading screen, attract mode | `title.asm`, `title_music.asm`, `tools/make_title.py` |
+| 13 | Title logo in colour (MODE 2 top, MODE 1 text), the lower Gilby shown while that planet sleeps | `title.asm`, `tools/make_title.py` |
 | 12 | Gilby coloured by energy (the other one blue), the moving starfield (`hazel.asm`) | `hazel.asm`, `waves.asm` |
 | 10 | Entropy (the neglected planet decays, storm alarm flash, death by entropy) and the speed points multiplier ("#n" in the panel) | `panel.asm`, `waves.asm` |
 
@@ -37,15 +38,14 @@ Changed for the BBC:
 - **Between lives.** The C64 clears the play area and prints over it with the panel still showing. Here the split
   screen stops and the messages appear on a MODE 1 screen in the C64 font, without the panel, then the next life
   rebuilds the screen.
-- **Title screen.** It's a MODE 1 picture built from the C64's own graphics (the stripe character, the big IRIDIS
-  letters and the ALPHA sprite), so it has four colours: the letters and the stripes each cycle through the C64's
-  title colours, but all stripes share one colour instead of seven. The jumping Gilbies and the stars aren't there.
-  The text lines name the BBC keys, and "SPACE EASY/HARD", F1 pause and Q quit are left out because they aren't
-  ported.
-- **Entropy timing.** The C64 runs InitializePlanetEntropyStatus once per pass of its main loop, which spins
-  several times a frame, so its speed depends on how busy the raster interrupt is. Here it runs once a frame and
-  `ENTROPY_PASSES` (32) stands in for the C64's 256 passes, which makes each step about 10 seconds and death about
-  90 seconds after the lower planet is left alone. That's an estimate, not a measurement.
+- **Title screen.** The picture is TITLE2 on the disc. Its top 12 character rows (the stripes and the six letters)
+  are MODE 2, so the stripes have the C64's seven colours (orange is red and yellow lines alternating) and each
+  letter has its own colour, which cycle as the C64's sprites do. `title_frame` (title.asm) switches the ULA to
+  MODE 2 at the vsync and back to MODE 1 at line 96 for the alpha and the text, timed by the User VIA, so
+  TITLE_SPLIT is a measured number (8095 microseconds from the vsync flag, tuned in jsbeeb). The alpha is 10
+  lines lower than the C64's so it sits wholly in the MODE 1 part. The loading screen (!BOOT) is the old
+  all-MODE 1 picture, TITLE. The jumping Gilbies and the stars aren't there. The text lines name the BBC keys, and
+  "SPACE EASY/HARD", F1 pause and Q quit are left out because they aren't ported.
 - **Starfield.** The C64 shows one sprite as 15 dashes down the whole screen, behind the planets. The planets scroll
   here, so a star can't sit in one: the 7 upper stars share the sky above the upper planet and the 4 lower ones the
   sky below the lower one. They move, wrap and lengthen with Gilby's speed as the C64's do, in three shades for its

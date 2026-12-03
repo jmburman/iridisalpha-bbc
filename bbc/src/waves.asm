@@ -324,9 +324,16 @@ gilbyCurrentState   = g_state
     DEY
     BNE upper
 
-    \ the dormant lower planet shows no ships and no Gilby
+    \ the dormant lower planet shows no ships. The C64 still shows Gilby
+    \ there (sprite 0 parked at y $90, DrawLowerPlanet is skipped): the
+    \ same sprite as the upper one, turning with it
     LDA lowerPlanetActivated : BEQ lower_on
-    LDA #HIDDEN : STA obj_img+1
+    LDA obj_img : STA obj_img+1
+    \ (here 8 lines lower: the C64's gap between the planets has no
+    \ memory on the BBC, so his box starts at the lower band's top)
+    LDA #94 + BOX_OFFSET : STA obj_y+1
+    LDA #GILBY_X : STA obj_x+1
+    LDA #HIDDEN
     LDY #6
 .hide
     STA obj_img+7,Y

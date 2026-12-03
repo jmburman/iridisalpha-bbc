@@ -426,7 +426,9 @@ ENDMACRO
     \ line table pointers. The lower Gilby (slot 1) is drawn upside down
     \ by reading the table backwards: his sprite row k lands on line
     \ y + 4 - k instead of y - 16 + k.
-    LDA slot : CMP #1 : BEQ flipped
+    LDA slot : CMP #1 : BNE upright
+    BIT lo_dorm : BPL flipped      \ (a dormant lower Gilby stands upright)
+.upright
     LDA obj_y,X : CLC : ADC SPR_FIRST,Y
     STA sp_lines : STA sp_lineh
     LDA tlo+1 : STA sp_lines+1

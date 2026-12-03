@@ -10,6 +10,7 @@ OSCLI = &FFF7
     LDA #0 : STA attractModeSelected
     JSR sound_reset
     JSR text_mode
+    JSR title_letters
     LDX #LO(load_title) : LDY #HI(load_title)
     JSR OSCLI
     \ the last game's score (lastBlastScore)
@@ -19,7 +20,7 @@ OSCLI = &FFF7
     LDA #0 : STA f7PressedOrTimedOutToAttractMode
     LDA #&0F : JSR OSBYTE_FLUSH
 .loop
-    LDA #19 : JSR OSBYTE
+    JSR title_frame
     JSR PlayTitleScreenMusic
     JSR title_colours
     \ RETURN starts a game (the C64's fire button)
@@ -37,7 +38,7 @@ OSCLI = &FFF7
 .play
     JMP flow_new_game
 .load_title
-    EQUS "LOAD TITLE 3000", 13
+    EQUS "LOAD TITLE2 3000", 13
 }
 
 \ OSBYTE 15 (A), X = 0: flush the input buffers
@@ -45,36 +46,72 @@ OSCLI = &FFF7
     LDX #0
     JMP OSBYTE
 
-\ Every 4 frames the letters (logical colour 2) take the next colour of
-\ titleScreenColorsArray, as the C64's sprite letters do; the stripes
-\ (colour 1) follow half a cycle behind
+\ The title picture (TITLE2): its top 12 character rows are in MODE 2's
+\ 16 colours (the stripes in logical colours 1-6, the six letters 8-13,
+\ white 14), the rest in MODE 1. Once a frame, from the vsync, switch to
+\ MODE 2 and its palette, then at line 96 back to MODE 1 and its palette.
+\ Interrupts are off meanwhile. The vsync flag is the System VIA's; the
+\ timer (User VIA T2) counts microseconds from it to line 96: 40 lines
+\ from the vsync to the first line, then 96 of 64us.
+TITLE_SPLIT = 8095
+
+.title_frame
+{
+    SEI
+    LDA #2 : STA SYSVIA_IFR
+.vs
+    BIT SYSVIA_IFR : BEQ vs
+    LDA #LO(TITLE_SPLIT) : STA UVIA_T2CL
+    LDA #HI(TITLE_SPLIT) : STA UVIA_T2CH
+    LDA #ULA_MODE2 : STA ULA_CTRL
+    LDX #15
+.p2
+    LDA title_pal2,X : STA ULA_PAL
+    DEX : BPL p2
+.w
+    LDA UVIA_IFR : AND #&20 : BEQ w
+    LDA #ULA_MODE1 : STA ULA_CTRL
+    LDX #15
+.p1
+    LDA pal_sets + PAL_PANEL1,X : STA ULA_PAL
+    DEX : BPL p1
+    CLI
+    RTS
+}
+
+\ Every 4 frames the letters take the next colours of titleScreenColorsArray
+\ (each letter one place on, as the C64's sprites are)
 .title_colours
 {
     DEC interval : BNE title_done
     LDA #4 : STA interval
     INC phase
-    LDA phase : AND #15 : TAX
-    LDA title_rainbow,X : LDX #2 : JSR set_colour
-    LDA phase : CLC : ADC #8 : AND #15 : TAX
-    LDA title_rainbow,X : LDX #1
 }
 \ fall through
-\ VDU 19, X, A, 0, 0, 0
-.set_colour
+\ Palette entries 8-13 (logical colours of the letters) for this phase
+.title_letters
 {
-    PHA
-    LDA #19 : JSR OSWRCH
-    TXA : JSR OSWRCH
-    PLA : JSR OSWRCH
-    LDA #0 : JSR OSWRCH : JSR OSWRCH : JMP OSWRCH
+    LDX #5
+.lp
+    TXA : CLC : ADC phase : AND #15 : TAY
+    LDA title_rainbow,Y : EOR #7
+    STA tmpc
+    TXA : CLC : ADC #8 : ASL A : ASL A : ASL A : ASL A
+    ORA tmpc
+    STA title_pal2 + 8,X
+    DEX : BPL lp
 }
 .title_done RTS
 .interval EQUB 4
 .phase EQUB 0
-\ titleScreenColorsArray as BBC colours: red, orange, yellow, green,
-\ light blue, purple, blue, grey 1, then back
+\ titleScreenColorsArray as BBC colours: red, orange (red), yellow, green,
+\ light blue, purple, blue, grey 1 (white), then back
 .title_rainbow
     EQUB 1, 1, 3, 2, 6, 5, 4, 7, 7, 4, 5, 6, 2, 3, 1, 1
+\ ULA palette for MODE 2: (logical << 4) OR (physical EOR 7)
+.title_pal2
+    EQUB &07, &16, &24, &35, &41, &52, &63, &77
+    EQUB &87, &97, &A7, &B7, &C7, &D7, &E0, &F7
 
 \ ---------------------------------------------------------------
 \ Attract mode: a game on planet 1 with both planets awake, played by
