@@ -130,6 +130,13 @@ PAL_PANEL2 = 32
     EQUB &07, &26, &66, &76, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0, &31, &43, &52, &15
 PAL_PANEL1B = 48                \ row 24: blue in place of red (its icon)
     EQUB &07, &23, &63, &73, &84, &94, &A0, &B0, &C4, &D4, &E0, &F0, &33, &47, &57, &17
+\ The C64 greys the whole panel (ResetControlPanelToGrey) while Gilby is
+\ high on the screen. The BBC has no grey, so every colour becomes blue:
+\ GREY1 for the MODE 1 rows, GREY2 for the MODE 2 bars.
+PAL_GREY1 = 64
+    EQUB &07, &23, &63, &73, &83, &93, &A3, &B3, &C3, &D3, &E3, &F3, &33, &47, &57, &17
+PAL_GREY2 = 80
+    EQUB &07, &23, &63, &73, &83, &93, &A3, &B3, &C3, &D3, &E3, &F3, &33, &43, &53, &13
 \ The changes, in order. Delay: to the next change (0: the last). The
 \ dormant planet's list starts at 0 (its text at row 18); the awake one
 \ at 1. EV_ADJ: from a change's interrupt to its T2 restart.

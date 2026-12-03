@@ -65,6 +65,9 @@
     STA gilbyHasJustDied
     STA levelRestartInProgress
     STA gilbyExploding
+    LDX #1                      \ panel colours back (SetUpGameScreen)
+    STX controlPanelColorDoesntNeedUpdating
+    STX controlPanelIsGrey
     LDX #2 * NUM_OBJ - 1
 .er
     STA er_r,X                  \ nothing drawn in either buffer yet

@@ -392,12 +392,11 @@ INCLUDE "build/panel_data.asm"
     LDA controlPanelIsGrey
     BEQ b5290
 
-    LDX #&A0
-.b5298
-    LDA controlPanelColors - &01,X
-    STA PANEL_COL - 1,X
-    DEX
-    BNE b5298
+    \ (the BBC swaps the panel rows' palettes rather than redrawing
+    \ every cell, which would take a second: see split.asm, PAL_GREY1)
+    LDA #PAL_PANEL1 : STA ev_pal + 1
+    LDA #PAL_PANEL2 : STA ev_pal + 2
+    LDA #PAL_PANEL1B : STA ev_pal + 3
 
     LDA #&00
     STA controlPanelIsGrey
@@ -412,12 +411,8 @@ INCLUDE "build/panel_data.asm"
     RTS
 
 .ResetControlPanelToGrey
-    LDX #&A0
-    LDA #GRAY1
-.b52B6
-    STA PANEL_COL - 1,X
-    DEX
-    BNE b52B6
+    LDA #PAL_GREY1 : STA ev_pal + 1 : STA ev_pal + 3
+    LDA #PAL_GREY2 : STA ev_pal + 2
     LDA #&01
     STA controlPanelIsGrey
     RTS
