@@ -34,6 +34,8 @@ zsave  = &0B00          \ the zero page &70-&8F is kept here
 mirror = &0400          \ 32 rows x 40 chars (&0400-&08FF): what the C64 keeps in screen RAM
 mapdef = &0C00          \ the map definition, 256 bytes (bonusPhaseMapDefinition)
 SCRN   = &3000
+BOUNTY = &0BF0                 \ 7 digits of the bonus bounty, kept from one bonus phase to the next
+LIFEFLAG = &0BFD               \ 1: the bounty earned an extra Gilby
 PHASECOUNT = &0BFE      \ bonusPhaseCounter: survives from one bonus phase to the next
 
 KEY_UP    = &47         \ @      (the keyboard matrix numbers)
@@ -140,9 +142,17 @@ KEY_ESC   = &70
 .ok STA elapsed
     LDA VSYNCS : STA lastv
     JSR bp_frame
+    LDA collisions : BMI lost
+    LDA bp_fin : BNE won
     LDA #KEY_ESC : JSR key_down : BEQ frame
     JSR bp_ev_off
-    RTS
+    JMP bp_quiet
+.lost
+    JSR bp_ev_off : JSR bp_quiet
+    JMP bp_sorry
+.won
+    JSR bp_ev_off : JSR bp_quiet
+    JMP bp_bounty
 }
 .vdu_play
     EQUB 22, 2
@@ -225,8 +235,11 @@ KEY_ESC   = &70
 {
     LDA PHASECOUNT : BNE notfirst
     LDA #0 : STA cur_src
+    LDX #6 : LDA #&30
+.bz STA BOUNTY,X : DEX : BPL bz
 .notfirst
     INC PHASECOUNT
+    JSR bp_init2
     LDA #&A0 : STA gx_lo
     LDA #0 : STA gx_hi : STA mvx : STA acc : STA sl : STA off_down : STA top
     LDA #1 : STA speed
@@ -601,7 +614,519 @@ KEY_ESC   = &70
     INC mvx
 .e  RTS
 .wall
-    RTS                         \ (stage 3: lose a Gilby)
+    JMP bp_react
+}
+
+
+
+\ state a new bonus phase starts with
+.bp_init2
+{
+    LDA #0 : STA bp_fin : STA timer : STA ib_fr : STA LIFEFLAG : STA snd_t
+    LDA #1 : STA ib_bonus
+    LDA #0
+    LDA #&20 : STA clock
+    LDX #7 : LDA #0
+.f1 STA face_shape,X : DEX : BPL f1
+    LDX #NOBJ - 1
+.o1 LDA #0 : STA o_on,X : STA s_on,X : DEX : BPL o1
+    JMP bp_ib_init
+}
+.ib_bonus EQUB 1
+
+\ ---------------------------------------------------------------
+\ The end screens (MODE 1 text; the rainbow is the palette moving)
+\ ---------------------------------------------------------------
+.bp_quiet
+{
+    LDA #&9F : JSR sn_write
+    LDA #&BF : JSR sn_write
+    LDA #&DF : JSR sn_write
+    LDA #&FF : JMP sn_write
+}
+
+\ A = pitch (a bigger number is lower)
+.bp_tone
+{
+    PHA : AND #&0F : ORA #&C0 : JSR sn_write
+    PLA : LSR A : LSR A : LSR A : LSR A : JSR sn_write
+    LDA #&D2 : JMP sn_write
+}
+
+.bp_wait
+{
+    STX wcount
+.w  LDA #19 : JSR OSBYTE_VSYNC
+    DEC wcount : BNE w
+    RTS
+}
+.wcount EQUB 0
+
+\ X = column, Y = row
+.bp_tab
+{
+    LDA #31 : JSR OSWRCH
+    TXA : JSR OSWRCH
+    TYA : JMP OSWRCH
+}
+
+\ src = a zero-ended string
+.bp_print
+{
+    LDY #0
+.l  LDA (src),Y : BEQ d
+    JSR OSWRCH : INY : BNE l
+.d  RTS
+}
+
+.bp_screen
+{
+    LDX #0
+.v  LDA vdu_scr,X : JSR OSWRCH
+    INX : CPX #vdu_scr_end - vdu_scr : BNE v
+    RTS
+.vdu_scr
+    EQUB 22, 1
+    EQUB 23, 1, 0, 0, 0, 0, 0, 0, 0, 0
+.vdu_scr_end
+}
+
+\ X/Y = the string, A = its column: seven rows of it, three colours
+.bp_block
+{
+    STX src : STY src + 1 : STA tcol
+    LDA #0 : STA rr
+.r  LDX tcol : LDA rr : CLC : ADC #4 : TAY : JSR bp_tab
+    LDA #17 : JSR OSWRCH
+    LDX rr : LDA colours,X : JSR OSWRCH
+    JSR bp_print
+    INC rr : LDA rr : CMP #7 : BNE r
+    RTS
+.colours EQUB 1, 2, 3, 1, 2, 3, 1
+}
+.tcol EQUB 0
+.rr   EQUB 0
+.rphase EQUB 0
+
+\ the colours of the rainbow
+.bp_rainbow
+{
+    LDX #1
+.l  STX tmp
+    LDA #19 : JSR OSWRCH : LDA tmp : JSR OSWRCH
+    LDA tmp : ASL A : CLC : ADC rphase : AND #7 : TAY
+    LDA rb,Y : JSR OSWRCH
+    LDA #0 : JSR OSWRCH : JSR OSWRCH : JSR OSWRCH
+    LDX tmp : INX : CPX #4 : BNE l
+    RTS
+.rb EQUB 1, 3, 2, 6, 4, 5, 7, 4
+}
+
+\ one frame of waiting with the rainbow moving
+.bp_rwait
+{
+    LDA #19 : JSR OSBYTE_VSYNC
+    LDA rframe : AND #3 : BNE s
+    INC rphase : JSR bp_rainbow
+.s  INC rframe
+    RTS
+}
+.rframe EQUB 0
+
+.txt_sorry EQUS " SORRY!!   NO BONUS!! ", 0
+.txt_cong  EQUS "CONGOATULATIONS... STAND BY TO COP BONUS", 0
+.txt_bounty EQUS "CURRENT BONUS BOUNTY: ", 0
+.txt_timer EQUS "TIMER BONUS", 0
+.txt_iball EQUS "IBALL BONUS", 0
+
+\ CollisionsUsedUp: SORRY!! NO BONUS!!
+.bp_sorry
+{
+    JSR bp_screen
+    LDX #LO(txt_sorry) : LDY #HI(txt_sorry) : LDA #9 : JSR bp_block
+    LDA #0 : STA rframe
+    LDX #0 : STX tmp2
+.lp JSR bp_rwait
+    LDA tmp2 : LSR A : CLC : ADC #20 : JSR bp_tone
+    INC tmp2 : LDA tmp2 : CMP #160 : BNE lp
+    JMP bp_quiet
+}
+
+\ add one to the bounty
+.bp_badd
+{
+    LDX #6
+.l  INC BOUNTY,X : LDA BOUNTY,X : CMP #&3A : BNE d
+    LDA #&30 : STA BOUNTY,X
+    DEX : BPL l
+.d  RTS
+}
+
+.bp_bshow
+{
+    LDX #22 : LDY #18 : JSR bp_tab
+    LDA #17 : JSR OSWRCH : LDA #3 : JSR OSWRCH
+    LDX #0
+.l  LDA BOUNTY,X : JSR OSWRCH
+    INX : CPX #7 : BNE l
+    RTS
+}
+
+\ A = the times to count up (0 is 256, as on the C64), X = frames each
+.bp_count
+{
+    STX cwait : STA cnt
+.lp
+    JSR bp_badd : JSR bp_bshow
+    JSR bp_rand : AND #&3F : CLC : ADC #&10 : JSR bp_tone
+    LDX cwait : JSR bp_wait
+    DEC cnt : BNE lp
+    JMP bp_quiet
+}
+.cwait EQUB 0
+
+\ DisplayBonusBountyScreen
+.bp_bounty
+{
+    LDA #1 : STA LIFEFLAG : INC cur_src
+    JSR bp_screen
+    LDX #LO(txt_cong) : LDY #HI(txt_cong) : LDA #0 : JSR bp_block
+    LDX #0 : LDY #18 : JSR bp_tab
+    LDA #17 : JSR OSWRCH : LDA #3 : JSR OSWRCH
+    LDA #LO(txt_bounty) : STA src : LDA #HI(txt_bounty) : STA src + 1 : JSR bp_print
+    JSR bp_bshow
+    LDX #14 : LDY #14 : JSR bp_tab
+    LDA #17 : JSR OSWRCH : LDA #2 : JSR OSWRCH
+    LDA #LO(txt_timer) : STA src : LDA #HI(txt_timer) : STA src + 1 : JSR bp_print
+    LDA timer : LDX #1 : JSR bp_count
+    LDX #14 : LDY #14 : JSR bp_tab
+    LDA #17 : JSR OSWRCH : LDA #1 : JSR OSWRCH
+    LDA #LO(txt_iball) : STA src : LDA #HI(txt_iball) : STA src + 1 : JSR bp_print
+    LDA ib_bonus : LDX #4 : JSR bp_count
+    LDA #0 : STA rframe
+    LDX #0 : STX tmp2
+.lp JSR bp_rwait
+    INC tmp2 : LDA tmp2 : CMP #120 : BNE lp
+    RTS
+}
+
+\ ---------------------------------------------------------------
+\ BP_ReactToGilbyCollidingWithWall: A = the tile's effect
+\ ---------------------------------------------------------------
+.bp_react
+{
+    CMP #&20 : BNE n21
+    LDA mvx : BEQ s1 : BMI m1 : LDA #&F9 : BNE s1
+.m1 LDA #7
+.s1 STA mvx
+    LDA speed : BEQ s2 : BMI m2 : LDA #&F9 : BNE s2
+.m2 LDA #7
+.s2 STA speed
+    LDA #0 : JMP bp_sound
+.n21
+    CMP #&21 : BNE n22
+    LDA mvx : EOR #&FF : CLC : ADC #1 : STA mvx
+    LDA speed : EOR #&FF : CLC : ADC #1 : STA speed
+    LDA #3 : STA col_timer
+    LDA #1 : JMP bp_sound
+.n22
+    CMP #&22 : BNE n23
+    LDA #1 : STA bp_fin : RTS
+.n23
+    CMP #&23 : BNE n24
+    LDA #7 : STA speed : LDA #0 : JMP bp_sound
+.n24
+    CMP #&24 : BNE n25
+    LDA #&F9 : STA speed : LDA #0 : JMP bp_sound
+.n25
+    CMP #&25 : BNE n26
+    LDA #7 : STA mvx : LDA #0 : JMP bp_sound
+.n26
+    CMP #&26 : BNE out
+    LDA #&F9 : STA mvx : LDA #0 : JMP bp_sound
+.out RTS
+}
+
+\ BP_UpdateBonusRoundTimer: a tick every 32 frames
+.bp_timer
+{
+    DEC clock : BNE out
+    LDA #&20 : STA clock
+    DEC timer : LDA timer : CMP #1 : BNE out
+    INC timer
+.out RTS
+}
+
+\ RegisterCollisionOnLickerShips: lose a face
+.bp_hit
+{
+    LDA #2 : JSR bp_sound
+    LDX collisions : LDA #2 : STA face_shape,X
+    DEC collisions
+    JSR bp_render_panel
+    JMP bp_panel_put
+}
+
+\ A = 0 thud, 1 bounce, 2 hit: a short noise burst on the sound chip
+.bp_sound
+{
+    TAX
+    LDA snd_len,X : STA snd_t
+    LDA snd_fr,X : STA snd_f
+    RTS
+.snd_len EQUB 3, 4, 9
+.snd_fr  EQUB &0A, &04, &01
+}
+.snd_t EQUB 0
+.snd_f EQUB 0
+.sn_write
+{
+    PHP : SEI
+    LDY #&FF : STY &FE43
+    STA &FE4F
+    LDA #0 : STA &FE40
+    NOP : NOP : NOP : NOP : NOP : NOP : NOP : NOP
+    LDA #8 : STA &FE40
+    PLP
+    RTS
+}
+\ once a frame: channel 3 noise while snd_t runs
+.bp_sound_tick
+{
+    LDA snd_t : BEQ quiet
+    DEC snd_t
+    LDA #&E5 : JSR sn_write          \ noise, white, medium
+    LDA #&F2 : JSR sn_write          \ the noise channel's volume
+    RTS
+.quiet
+    LDA #&FF : JMP sn_write
+}
+
+\ ---------------------------------------------------------------
+\ The iBall: one head with three followers, a trail of 64 positions
+\ ---------------------------------------------------------------
+.ibx_lo   EQUB 0
+.ibx_hi   EQUB 0
+.iby      EQUB &40
+.ib_state EQUB 0                \ aC356
+.ib_t     EQUB 0                \ aC41C
+.ib_dx    EQUB 0                \ aC423
+.ib_dy    EQUB 0                \ aC424
+.ib_xt    EQUB 0                \ aC41F
+.ib_xc    EQUB 0                \ aC420
+.ib_yt    EQUB 0                \ aC421
+.ib_yc    EQUB 0                \ aC422
+.ib_idx   EQUB 0                \ aC425
+.ib_maxx  EQUB 0                \ aC3BD
+.ib_maxy  EQUB 0                \ aC3BE
+.ib_delay EQUB 1                \ aC3BF
+.ib_blink EQUB 0                \ aC5FE
+.ib_stun  EQUB 0                \ aC676
+.ib_fr    EQUB 0
+.ib_fc    EQUB 5                \ aC5DB
+.bp_fin   EQUB 0                \ aAEC0
+.timer    EQUB 0                \ bpBonusRoundTimer
+.clock    EQUB &20
+.stunlen  EQUB 0                \ aB4A9
+.xh SKIP 64
+.yh SKIP 64
+.mh SKIP 64
+.ib_off EQUB 0, 3, 6, 9
+.stun_tab EQUB &A0, &80, &60, &50, &48, &40, &30, &28, &20, &18, &10, &0C, &08, &04, &02, &01
+
+\ sC358: the iBall's first appearance
+.bp_ib_init
+{
+    JSR bp_rand : STA ibx_lo
+    LDA #0 : STA ibx_hi
+    LDA #&40 : STA iby
+    JSR bp_maxspeeds
+    LDX #63
+.lp LDA ibx_lo : STA xh,X
+    LDA iby : STA yh,X
+    LDA #0 : STA mh,X
+    DEX : BPL lp
+    LDA #1 : STA ib_delay : STA ib_state
+    LDA #6 : STA ib_blink
+    LDA #0 : STA ib_stun : STA ib_idx : STA ib_fr
+    LDA cur_src : AND #15 : TAX : LDA stun_tab,X : STA stunlen
+    RTS
+}
+
+.bp_maxspeeds
+{
+    JSR bp_rand : AND #7 : CLC : ADC #3 : STA ib_maxx
+    JSR bp_rand : AND #7 : CLC : ADC #3 : STA ib_maxy
+    RTS
+}
+
+.bp_crme
+{
+    JSR bp_rand : AND #&7F : CLC : ADC #&10 : STA ib_t
+    RTS
+}
+
+\ x/2 of the iBall into tmp
+.bp_ibhalf
+{
+    LDA ibx_hi : LSR A : LDA ibx_lo : ROR A : STA tmp
+    RTS
+}
+
+\ sC677
+.bp_negv
+{
+    LDA ib_dx : EOR #&FF : CLC : ADC #1 : STA ib_dx
+    LDA ib_dy : EOR #&FF : CLC : ADC #1 : STA ib_dy
+    RTS
+}
+
+\ sC5A5: accelerate sideways towards Gilby
+.bp_accx
+{
+    JSR bp_ibhalf
+    LDA gx_hi : LSR A : LDA gx_lo : ROR A
+    CMP tmp : BMI left
+    LDA ib_maxx : CMP ib_dx : BEQ out
+    INC ib_dx
+.out RTS
+.left
+    LDA ib_maxx : EOR #&FF : CLC : ADC #1 : STA tmp2 : CMP ib_dx : BEQ out
+    DEC ib_dx
+    RTS
+}
+
+\ sC57D: accelerate up or down towards Gilby's height
+.bp_accy
+{
+    LDA #&70 : CMP iby : BMI below
+    LDA ib_dy : CMP ib_maxy : BEQ out
+    INC ib_dy
+.out RTS
+.below
+    LDA ib_maxy : EOR #&FF : CLC : ADC #1 : STA tmp2 : CMP ib_dy : BEQ out
+    DEC ib_dy
+    RTS
+}
+
+\ BP_FollowGilbyMovement: the iBall catches Gilby
+.bp_follow
+{
+    LDA ib_stun : BNE out
+    JSR bp_ibhalf
+    LDA gx_hi : LSR A : LDA gx_lo : ROR A
+    SEC : SBC tmp : BPL p1
+    EOR #&FF : CLC : ADC #1
+.p1 CMP #&0C : BPL out
+    LDA iby : SEC : SBC #&70 : BPL p2
+    EOR #&FF : CLC : ADC #1
+.p2 CMP #&0C : BPL out
+    LDA mvx : PHA : LDA ib_dx : STA mvx : PLA : STA ib_dx
+    LDA speed : PHA : LDA ib_dy : STA speed : PLA : STA ib_dy
+    LDA #&10 : STA ib_delay
+    JMP bp_hit
+.out RTS
+}
+
+\ BP_CalculateMovementOfEnemySprites
+.bp_enemy
+{
+    LDA grace : BNE s3
+    LDA ib_delay : BEQ fol
+    DEC ib_delay : BNE s3
+.fol
+    JSR bp_follow
+.s3
+    LDA ib_state : BNE go
+    RTS
+.go
+    CMP #1 : BNE run
+    JSR bp_ib_record
+    INC ib_state
+    LDA #0 : STA ib_dx : STA ib_dy
+    LDA #&0A : STA ib_idx
+    JSR bp_rand : AND #3 : CLC : ADC #3 : STA ib_xt : STA ib_xc
+    JSR bp_rand : AND #3 : CLC : ADC #3 : STA ib_yt : STA ib_yc
+    JMP bp_crme
+.run
+    DEC ib_t : BNE mv
+    JSR bp_maxspeeds
+    JSR bp_crme
+    JSR bp_rand : AND #7 : SEC : SBC #4 : STA ib_dy
+    JSR bp_rand : AND #8 : SEC : SBC #4 : STA ib_dx
+    LDA #1 : STA ib_blink
+.mv
+    LDA ib_stun : BEQ a1
+    DEC ib_stun
+.a1 DEC ib_xc : BNE a2
+    LDA ib_xt : STA ib_xc : JSR bp_accx
+.a2 DEC ib_yc : BNE a3
+    LDA ib_yt : STA ib_yc : JSR bp_accy
+.a3 LDA ib_stun : BEQ a4
+    JSR bp_negv
+.a4 LDA ib_dx : BMI xneg
+    CLC : ADC ibx_lo : STA ibx_lo
+    LDA #0 : ADC ibx_hi : AND #1 : STA ibx_hi
+    JMP ymove
+.xneg
+    EOR #&FF : STA tmp : INC tmp
+    LDA ibx_lo : SEC : SBC tmp : STA ibx_lo
+    LDA ibx_hi : SBC #0 : CMP #&FF : BNE xs
+    LDA #0 : STA ib_dx : STA ibx_lo
+.xs STA ibx_hi
+.ymove
+    LDA iby : CLC : ADC ib_dy : STA iby
+    AND #&F0 : CMP #&20 : BNE yb
+    LDA ib_dy : EOR #&FF : CLC : ADC #1 : STA ib_dy
+    LDA #&30 : STA iby : BNE ydone
+.yb CMP #&B0 : BNE ydone
+    LDA ib_dy : EOR #&FF : CLC : ADC #1 : STA ib_dy
+    LDA #&AF : STA iby
+.ydone
+    LDA ib_stun : BEQ bp_ib_record
+    JSR bp_negv
+    \ falls into bp_ib_record
+}
+
+\ RecalculateIBallXYPositions: add to the trail, then place the four pictures
+.bp_ib_record
+{
+    LDX ib_idx
+    LDA ibx_lo : STA xh,X
+    LDA iby : STA yh,X
+    LDA ibx_hi : STA mh,X
+    INX : TXA : PHA
+    JSR bp_ib_objs
+    PLA : AND #&3F : STA ib_idx
+    RTS
+}
+
+\ BP_UpdateEnemyIBallPosition: objects 1-4
+.bp_ib_objs
+{
+    LDY #0
+.lp
+    LDA ib_idx : SEC : SBC ib_off,Y : AND #&3F : TAX
+    LDA mh,X : LSR A : LDA xh,X : ROR A : LSR A
+    SEC : SBC #6 : BCC hide
+    CMP #75 : BCS hide
+    STA o_x + 1,Y
+    LDA yh,X : SEC : SBC #34 : STA o_y + 1,Y
+    LDA ib_fr : LDX ib_stun : BEQ nb : CLC : ADC #4
+.nb CLC : ADC #32 : STA o_img + 1,Y
+    LDA #1 : STA o_on + 1,Y
+    BNE nx
+.hide
+    LDA #0 : STA o_on + 1,Y
+.nx INY : CPY #4 : BNE lp
+    \ BP_UpdateCurrentIBallSpriteFrame
+    DEC ib_fc : BNE out
+    LDA #5 : STA ib_fc
+    LDA ib_blink : BEQ out
+    INC ib_fr : LDA ib_fr : CMP #4 : BNE out
+    LDA #0 : STA ib_fr
+    DEC ib_blink
+.out RTS
 }
 
 \ ---------------------------------------------------------------
@@ -726,20 +1251,28 @@ GILBY_Y   = 78                  \ top line of Gilby in the window (sprite y $80 
 \ sprite was drawn in
 .bp_erase_all
 {
+    \ if any picture changed, all of them come off (last drawn first) and go on again
+    LDX #NOBJ - 1
+.chk
+    LDA s_on,X : BEQ off
+    LDA o_on,X : BEQ chg
+    LDA o_x,X : CMP s_x,X : BNE chg
+    LDA o_y,X : CMP s_y,X : BNE chg
+    LDA o_img,X : CMP s_img,X : BNE chg
+    LDA top : CMP s_top,X : BNE chg
+    BEQ nx
+.off
+    LDA o_on,X : BNE chg
+.nx DEX : BPL chk
+    RTS
+.chg
     LDA top : PHA
     LDX #NOBJ - 1
 .lp
-    LDA s_on,X : BEQ nx
-    LDA o_on,X : BEQ er
-    LDA o_x,X : CMP s_x,X : BNE er
-    LDA o_y,X : CMP s_y,X : BNE er
-    LDA o_img,X : CMP s_img,X : BNE er
-    LDA top : CMP s_top,X : BEQ nx
-.er
+    LDA s_on,X : BEQ n2
     LDA s_top,X : STA top
     STX ob2 : JSR bp_erase_obj : LDX ob2
-.nx
-    DEX : BPL lp
+.n2 DEX : BPL lp
     PLA : STA top
     RTS
 .ob2 EQUB 0
@@ -862,7 +1395,10 @@ PANEL_ROW = 22                  \ window row of the first strip
     JSR bp_move
     JSR bp_auto
     JSR bp_collide
+    JSR bp_timer
+    JSR bp_enemy
     DEC nlog : BNE lg
+    JSR bp_sound_tick
     JSR bp_place
     JSR bp_draw_all
     LDX top

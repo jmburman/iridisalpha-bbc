@@ -116,6 +116,12 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 
 \ The bonus phase is over (bonus.asm): the same planet again, then play on
 .flow_bonus_done
+    LDA &0BFD : BEQ no_life
+    LDA #0 : STA &0BFD
+    INC gilbiesLeft
+    LDA gilbiesLeft : CMP #4 : BNE no_life
+    DEC gilbiesLeft
+.no_life
     LDX warp_n
     LDA #0
     JMP flow_warp_to
@@ -124,6 +130,11 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 \ stops until F1 is pressed again; the sound chip is silenced meanwhile.
 .pause_check
 {
+    LDA bonusPhaseEarned : BEQ nobp
+    LDA gilbyHasJustDied : ORA levelRestartInProgress : BNE nobp
+    LDA #0 : STA bonusPhaseEarned
+    JMP flow_bonus
+.nobp
     LDA cheat : BEQ nob
     LDA #&64 : JSR key_down : BEQ nob       \ B (with a cheat on): the bonus phase
     JMP flow_bonus
