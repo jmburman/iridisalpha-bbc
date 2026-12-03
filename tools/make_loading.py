@@ -24,6 +24,14 @@ def dither(im, cols):
         for x in range(W):
             p = im.getpixel((x, y))
             t = (BAYER[y & 3][x & 3] - 7.5) / 16 * SPREAD
+            if y < 68:    # the logo: flat colours, no dither
+                r, g, b = p
+                if max(p) < 70: out[y][x] = 0
+                elif min(p) > 150: out[y][x] = 3
+                elif g > 0.8 * r and g > 0.8 * b: out[y][x] = 3
+                elif b > r: out[y][x] = 2
+                else: out[y][x] = 1
+                continue
             q = [p[c] + t for c in range(3)]
             out[y][x] = min(range(4), key=lambda k: sum((q[c] - cols[k][c]) ** 2 for c in range(3)))
     return out, 0
