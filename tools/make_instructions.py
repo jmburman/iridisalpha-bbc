@@ -36,6 +36,7 @@ PAGES = [
         (WHITE, 'M             music on / off'),
         (WHITE, 'S             sound effects on / off'),
         (WHITE, 'E             original / enhanced'),
+        (WHITE, 'ESCAPE        quit to the title'),
         None,
         (GREEN, 'Enhanced mode keeps the faithful'),
         (GREEN, 'game and adds small extras. So far:'),

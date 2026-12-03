@@ -31,12 +31,12 @@ GUARD &07F4
     JSR draw_all
     LDX #18 : LDY #3 : JSR txt_pos
     LDA #LO(hs_l2) : LDX #HI(hs_l2) : LDY #hs_l2_end - hs_l2 : JSR txt_white
-    LDA #15 : LDX #0 : JSR OSBYTE
     LDA #0 : STA hs_n
 .key
     JSR show_name
-    JSR OSRDCH
+    JSR getkey
     CMP #13 : BEQ done
+    CMP #27 : BEQ done
     CMP #127 : BNE notdel
     LDX hs_n : BEQ key
     DEX : STX hs_n
@@ -69,8 +69,60 @@ GUARD &07F4
 
 \ Wait for a key, or about 15 seconds
 .wait
-    LDA #15 : LDX #0 : JSR OSBYTE
-    LDA #&81 : LDX #LO(1500) : LDY #HI(1500) : JMP OSBYTE
+{
+    JSR released
+    LDA #LO(30000) : STA hs_t : LDA #HI(30000) : STA hs_t + 1
+.lp
+    JSR scan : BNE out
+    LDA hs_t : BNE d1 : DEC hs_t + 1
+.d1 DEC hs_t
+    LDA hs_t : ORA hs_t + 1 : BNE lp
+.out
+    RTS
+}
+
+\ The keyboard is read straight from the matrix, never through the MOS
+\ buffer (that did not work from here in BeebEm). Letters, space, RETURN,
+\ DELETE and ESCAPE only. Returns the ASCII code in A, or 0 for no key.
+.scan
+{
+    SEI
+    LDA #3 : STA SYSVIA_ORB         \ keyboard auto-scan off
+    LDA #&7F : STA SYSVIA_DDRA
+    LDY #nkeys - 1
+.l
+    LDA keycodes,Y : EOR #&FF : STA SYSVIA_ORA_NH
+    LDA SYSVIA_ORA_NH : BMI hit
+    DEY : BPL l
+    LDA #0 : BEQ out
+.hit
+    LDA keyascii,Y
+.out
+    LDX #&0B : STX SYSVIA_ORB       \ auto-scan back on
+    CLI
+    CMP #0
+    RTS
+}
+
+.released
+    JSR scan : BNE released
+    RTS
+
+\ Wait for a fresh key press
+.getkey
+    JSR released
+.pr JSR scan : BEQ pr
+    RTS
+
+.keycodes
+    EQUB &BE,&9B,&AD,&CD,&DD,&BC,&AC,&AB,&DA,&BA,&B9,&A9,&9A
+    EQUB &AA,&C9,&C8,&EF,&CC,&AE,&DC,&CA,&9C,&DE,&BD,&BB,&9E
+    EQUB &9D,&B6,&A6,&8F
+.keyascii
+    EQUS "ABCDEFGHIJKLM"
+    EQUS "NOPQRSTUVWXYZ"
+    EQUB 32,13,127,27
+nkeys = P% - keyascii
 
 \ hs_pos = the first entry the score beats, or 20 (ties go below)
 .find_slot
@@ -194,7 +246,7 @@ GUARD &07F4
 .hs_n    EQUB 0
 .hs_e    EQUB 0
 .hs_i    EQUB 0
-.hs_t    EQUB 0
+.hs_t    EQUW 0
 .hs_row  EQUB 0
 .hs_col  EQUB 0
 .hs_name EQUS "    "

@@ -193,7 +193,7 @@ KEY_E = &DD                     \ INKEY -35
     TYA : STA sk_edge,X : PLA
     RTS
 }
-.sk_edge EQUB 0, 0, 0, 0, 0, 0
+.sk_edge EQUB 0, 0, 0, 0, 0, 0, 0
 
 \ M: music on/off, S: sound effects on/off (the same mutes as the title's)
 .snd_keys
@@ -213,6 +213,9 @@ KEY_E = &DD                     \ INKEY -35
 \   if either is on
 .cheat_frame
 {
+    LDX #6 : LDA #(&8F EOR &FF) : JSR kedge : BEQ noesc
+    JMP flow_attract_over       \ ESCAPE: back to the title
+.noesc
     LDX #2 : LDA #(&A9 EOR &FF) : JSR kedge : BEQ p
     LDA cheat : EOR #1 : STA cheat
 .p  INX : LDA #(&C8 EOR &FF) : JSR kedge : BEQ ind
