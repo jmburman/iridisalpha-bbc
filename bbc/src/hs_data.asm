@@ -32,6 +32,9 @@ OSRDCH = &FFE0
     EQUS "0001000INTI"
     EQUS "0000900GIJO"
     EQUS "0000800LAMA"
+.hs_table_end
+SAVE "HSCORES", hs_table, hs_table_end      \ the defaults, on the disc; later saves replace it
+HS_BUF = &0900                              \ spare main RAM while no ship is drawn
 
 \ The game uses the NMI space (&0D00) for ship save areas, so the filing
 \ system's code there is gone. Tell it first that someone else has the
@@ -80,10 +83,12 @@ OSRDCH = &FFE0
 .edge EQUB 0, 0, 0
 }
 
-\ After GAME OVER: enter a name if the score is good enough, then the title
+\ After GAME OVER: enter a name if the score is good enough, save the
+\ table to the disc, then the title
 .hs_game_over
     JSR hs_load
     JSR HS_OVER
+    JSR hs_save
     JMP flow_start
 
 \ Between the title and the attract mode: show the table
@@ -92,8 +97,48 @@ OSRDCH = &FFE0
     JSR HS_SHOW
     JMP flow_attract
 
+\ The first time: the table the disc holds (HSCORES) replaces the defaults
 .hs_load
     JSR text_mode
+    LDA hs_loaded : BNE hl_over
+    LDA #1 : STA hs_loaded
+    LDX #LO(hs_cmd_t) : LDY #HI(hs_cmd_t) : JSR hs_oscli
+    LDY #0
+.cp LDA HS_BUF,Y : STA hs_table,Y
+    INY : CPY #hs_table_end - hs_table : BNE cp
+.hl_over
     LDX #LO(hs_cmd) : LDY #HI(hs_cmd)
     JMP OSCLI
+
+\ OSCLI, but a disc error (no HSCORES file, a write protected disc) is
+\ ignored: BRKV points here meanwhile
+.hs_oscli
+{
+    STX hs_xt : TSX : STX hs_sp
+    LDA &0202 : STA hs_brk : LDA &0203 : STA hs_brk + 1
+    LDA #LO(fail) : STA &0202 : LDA #HI(fail) : STA &0203
+    LDX hs_xt
+    JSR OSCLI
+.fail
+    LDA hs_brk : STA &0202 : LDA hs_brk + 1 : STA &0203
+    LDX hs_sp : TXS
+    CLI
+    RTS
+}
+
+.hs_save
+{
+    LDY #0
+.cp LDA hs_table,Y : STA HS_BUF,Y
+    INY : CPY #hs_table_end - hs_table : BNE cp
+    LDX #LO(hs_cmd_s) : LDY #HI(hs_cmd_s)
+    JMP hs_oscli
+}
+.hs_loaded EQUB 0
+.hs_sp EQUB 0
+.hs_xt EQUB 0
+.hs_brk EQUW 0
 .hs_cmd EQUS "LOAD HISCORE 400", 13
+.hs_cmd_t EQUS "LOAD HSCORES 900", 13
+.hs_cmd_s EQUS "SAVE HSCORES 900 9DC", 13
+ASSERT HS_BUF + hs_table_end - hs_table = &9DC
