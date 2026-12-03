@@ -39,3 +39,7 @@ DONE (step15d): three teletext instruction pages (game, controls, cheats and pro
 - WAVES (bank 4) holds both the wave interpreter code and planet 1's 60 records (2.4 KB), and has no room for a bigger planet (planet 3 has 70 records). Bank 4 is full, so the records move out: a WAVEDATA file per planet, assembled at one fixed address in HAZEL (4.6 KB there, about 3.6 KB free), laid out as `levelDataPerPlanet` (40 bytes), then `attackWaveData`, then the records. The interpreter only names levelDataPerPlanet, attackWaveData and the planet1Level1Data/2ndStage tables (waves.asm 44, 814-828), so those become equates into the fixed layout.
 - A warp loads the planet's WAVEDATA to a scratch buffer (&3000, free while the warp screen is up), pages HAZEL in and copies it. The planet picture goes straight to bank 7 and the sprites to the banks as now. random_page (256 bytes, shared by all planets) stays in bank 4.
 - Check first: planet1Level1Data2ndStage/planet1Level1Data tables (C64 lines 1397-1411) are probably planet-specific in the original; read what they are for before moving them.
+
+### Open design question (2026-12-03)
+
+In the C64 the top and bottom planets can be on different planets at once (separate topPlanetPointerIndex / bottomPlanetPointerIndex, separate warp gates). Our memory holds one planet's pictures, waves and sprites. Proposed: both planets warp together (they always show the same planet). A decision card is with Jools; until answered, build the same-planet version.
