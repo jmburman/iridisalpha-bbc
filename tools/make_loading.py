@@ -9,7 +9,7 @@ colours. The picture uses red, blue and white: !BOOT (tools/make_sprites.py)
 changes logical 2 (yellow by default) to blue to match.
 """
 import itertools, sys
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 BBC = [(0,0,0),(255,0,0),(0,255,0),(255,255,0),(0,0,255),(255,0,255),(0,255,255),(255,255,255)]
 H = 256
@@ -48,7 +48,7 @@ def dither_fs(im, cols):
     return out
 
 LOGO_W, LOGO_H = 250, 81
-LOGO_SPREAD = 60
+LOGO_SPREAD = 28
 
 def main():
     src, out, pal = sys.argv[1:4]
@@ -66,7 +66,28 @@ def main():
     low = logo.crop((0, 58, LOGO_W, LOGO_H)).point([min(255, int(i * 2.2)) for i in range(256)] * 3)
     logo.paste(low, (0, 58))
     logo = logo.point([0 if i < 60 else i for i in range(256)] * 3)
+    logo = logo.filter(ImageFilter.UnsharpMask(1.2, 160, 2))
     g_logo = dither(logo, cols, LOGO_SPREAD)
+    # the C64 logo's ALPHA is a faint strip that does not survive the
+    # shrink, so it is drawn again: crisp yellow capitals, no dither
+    for y in range(62, LOGO_H):
+        for x in range(LOGO_W):
+            g_logo[y][x] = 0
+    big = Image.new('L', (LOGO_W * 4, 17 * 4), 0)
+    d = ImageDraw.Draw(big)
+    f = ImageFont.truetype('/usr/share/fonts/truetype/freefont/FreeSansBoldOblique.ttf', 17 * 4 - 8)
+    word = 'ALPHA'
+    gap = 22
+    ws = [d.textlength(c, font=f) for c in word]
+    x0 = (LOGO_W * 4 - (sum(ws) + gap * 4)) / 2
+    for c, w in zip(word, ws):
+        d.text((x0, -6), c, font=f, fill=255, stroke_width=1, stroke_fill=255)
+        x0 += w + gap
+    small = big.resize((LOGO_W, 17), Image.LANCZOS)
+    for y in range(17):
+        for x in range(LOGO_W):
+            if small.getpixel((x, y)) > 110 and 63 + y < LOGO_H:
+                g_logo[63 + y][x] = 2
     grid = [[0] * 320 for _ in range(256)]
     for y in range(LOGO_H):
         for x in range(LOGO_W):

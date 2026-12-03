@@ -645,8 +645,8 @@ BULLET_FIX = 16
     INC currentLevelInTopPlanets,X
     LDA currentLevelInTopPlanets,X
     CMP #&14
-    BNE b569E
-    DEC currentLevelInTopPlanets,X
+    BCC b569E
+    LDA #&13 : STA currentLevelInTopPlanets,X
 .b569E
     LDA #&04
     STA gilbyExploding
@@ -679,8 +679,8 @@ BULLET_FIX = 16
     INC currentLevelInBottomPlanets,X
     LDA currentLevelInBottomPlanets,X
     CMP #&14
-    BNE b56E3
-    DEC currentLevelInBottomPlanets,X
+    BCC b56E3
+    LDA #&13 : STA currentLevelInBottomPlanets,X
 .b56E3
     LDA #&04
     STA gilbyExploding

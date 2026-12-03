@@ -31,7 +31,7 @@ PAGES = [
         (WHITE, 'Z / X         fly left / right'),
         (WHITE, '@ , : ;       up'),
         (WHITE, '/             down'),
-        (WHITE, 'RETURN        start game, land Gilby'),
+        (WHITE, 'RETURN        fire, start, land Gilby'),
         None,
         (WHITE, 'M             music on / off'),
         (WHITE, 'S             sound effects on / off'),

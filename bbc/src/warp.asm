@@ -91,6 +91,7 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 .new
     JMP flow_new_game
 .carry_on
+    JSR set_speed_limit
     JSR MapPlanetProgressToLevelText
     JMP flow_life
 }
