@@ -23,6 +23,7 @@ PAGES = [
         (GREEN, 'something hits you.'),
         None,
         (BLUE, 'Original game by Jeff Minter, 1986.'),
+        (BLUE, 'Source: github.com/mwenge/iridisalpha'),
         (BLUE, 'Port by Claude, with minor guidance'),
         (BLUE, 'from Jools the Obscure.'),
     ]),

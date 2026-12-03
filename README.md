@@ -31,3 +31,11 @@ Keys: Z and X move left and right, `:` or `,` (or `@`) up, `/` down, RETURN fire
 3. Vertical slice: done. See `docs/step3-slice.md`.
 4. Full port, in steps: planet 1 is playable from title screen to game over, with the panel, sound, lives and attract
    mode. Warping to the other planets is not done yet. See `docs/step4-progress.md` and `docs/steps5-9.md`.
+
+## Credits and licence notes
+
+- Iridis Alpha is by Jeff Minter (Llamasoft), 1986. The game's code, graphics and music are his work.
+- The `c64/` directory is the reverse-engineered source by mwenge (https://github.com/mwenge/iridisalpha), unchanged. Its header says the code derives from a binary that Jeff Minter released into the public domain in 2019, that the original code remains Jeff Minter's copyright, and that the disassembler disclaims copyright in the act of disassembling.
+- The BBC code in `bbc/` and the tools in `tools/` are the port. It reads the C64 source for its data (sprites, charsets, planets, waves, sound, title).
+- The loading screen art is made from the 1986 box art, with the logo from the game's own title screen. The box art's copyright is not covered by the notes above (it is Llamasoft/Hewson's, signed "Steiner"). Replace it if this port is distributed more widely.
+- Port by Claude (Anthropic), with minor guidance from Jools.
