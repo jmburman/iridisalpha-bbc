@@ -352,6 +352,12 @@ gilbyCurrentState   = g_state
     LDA lowerPlanetAttackShipsYPosArray,Y
     SEC : SBC #66 : BCC l_hide
     ADC #BOX_OFFSET - 1
+    \ Gilby's own bullets (slots 1 and 2): the lower Gilby is a flipped
+    \ box, so his nose is lower in it than the C64's y suggests
+    CPY #3 : BCS l_ok
+    LDX gilbyHasJustDied : BNE l_ok
+    ADC #BULLET_FIX
+.l_ok
     STA obj_y+7,Y
     LDA lowerPlanetAttackShipsColorArray,Y : TAX
     LDA lowerPlanetAttackShipsSpriteValueArray,Y
@@ -366,6 +372,8 @@ gilbyCurrentState   = g_state
     DEY
     BNE lower
     RTS
+
+BULLET_FIX = 16
 
 \ A = MODE 2 x for C64 x (tmp, plus 256 if A <> 0), or 255 if it is
 \ off screen
