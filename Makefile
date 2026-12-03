@@ -24,8 +24,9 @@ build/titlex_data.asm build/titleg_data.asm: tools/make_titlex.py tools/c64mem.p
 	mkdir -p build
 	$(PYTHON) -I tools/make_titlex.py $@
 
-build/loading.bin: tools/make_loading.py assets/boxart_clean.png
-	$(PYTHON) -I tools/make_loading.py assets/boxart_clean.png build/loading.bin build/loading_pal.txt
+build/boot.txt build/sprites.asm build/sprite_defs.asm: build/loading.bin
+build/loading.bin: tools/make_loading.py assets/logo_c64.png assets/boxart_clean.png
+	$(PYTHON) -I tools/make_loading.py assets/boxart_clean.png build/loading.bin build/loading_pal.txt - 1,3,4
 
 build/title.bin build/title2.bin build/title_data.asm: tools/make_title.py tools/c64mem.py c64/src/graphics/charset.asm c64/src/graphics/sprites.asm c64/src/iridisalpha.asm
 	mkdir -p build
