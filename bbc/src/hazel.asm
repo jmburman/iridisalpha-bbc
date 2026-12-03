@@ -220,6 +220,7 @@ KEY_E = &DD                     \ INKEY -35
     LDA #0 : STA gilbiesLeft    \ Q: quit the game, as the C64's Q does
     JMP flow_life_over          \ (the end of a life with none left)
 .noq
+    JSR pause_check             \ F1: pause
     \ Hard mode ("UGH!"): flying down into the land is fatal. The C64's
     \ difference between easy and hard is only that collision.
     LDA difficulty : BEQ nohard
