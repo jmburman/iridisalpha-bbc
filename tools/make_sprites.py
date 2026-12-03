@@ -67,11 +67,12 @@ GILBY = [
     ('LEFT', 0xD1), ('TURNING', 0xD2), ('RIGHT', 0xD3),
 ]
 
+OWN = -1                # pixel in the sprite's own colour, set at draw time
 # (name, C64 sprite pointer, own logical colour, flipped vertically)
 # Gilby stays at an even x, so he needs no odd-pixel copies.
 IMAGES = []
 for name, ptr in GILBY:
-    IMAGES.append(('GILBY_' + name, ptr, 6, False))
+    IMAGES.append(('GILBY_' + name, ptr, OWN, False))   # coloured by energy (hazel.asm)
 
 # Gilby's landing and take-off frames (only seen on or near the ground,
 # where the scroll is slow) use the shorter, slower line setup, to make
@@ -137,7 +138,6 @@ BANKS = [(5, 0x8000, 0xC000, 'SPRITE5'), (6, 0x8000, 0xC000, 'SPRITE6'),
          (7, 0x9800, 0xC000, 'SPRITE7')]   # PLANET1 is at &8000 in bank 7
 ENTRIES = 128
 TABLE_BYTES = 9 * ENTRIES
-OWN = -1                # pixel in the sprite's own colour, set at draw time
 ZP_OWN = 0xA8           # own_l, own_r, own_lr
 # Save areas, interleaved: byte n of area X is at base + stride * n + X.
 # Gilbies: 2 buffers x 2 slots at &0E00 (up to 64 bytes each, to &0EFF).

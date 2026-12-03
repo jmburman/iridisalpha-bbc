@@ -321,6 +321,7 @@ gilbyCurrentState   = g_state
     LDA gilbyHasJustDied : BEQ alive
     LDA #HIDDEN : STA obj_img : STA obj_img+1
 .alive
+    JSR SetGilbyColours         \ hazel.asm
     LDY #6
 .upper
     LDA upperPlanetAttackShipsXPosArray,Y : STA tmp

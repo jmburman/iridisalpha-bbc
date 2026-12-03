@@ -103,6 +103,43 @@ ENTROPY_PASSES = 32
 .scoreColors EQUB BLUE, PURPLE, GREEN, YELLOW, WHITE
 
 
+\ ---- C64 iridisalpha.asm lines 6125-6140 and 6283-6295: the Gilby you
+\ control is coloured by his planet's energy, flickering while a ship
+\ drains it; the other one is grey (blue here, as the panel's grey is).
+\ The colour is the sprite's own colour (obj_own, objects.asm).
+.SetGilbyColours
+{
+    LDA gilbyHasJustDied : BNE done
+    \ processJoystickFrameRate on the C64 is 1 and 2 on alternate frames
+    LDA flicker : EOR #3 : STA flicker
+    LDX currEnergyTop
+    LDA energyLevelToGilbyColorMap,X
+    LDX extraAmountToDecreaseEnergyByTopPlanet : BEQ top
+    LDA flicker
+.top
+    LDY setToZeroIfOnUpperPlanet : BEQ top_on
+    LDA #GRAY1
+.top_on
+    TAX : LDA gilby_own,X : STA obj_own
+    LDX currEnergyBottom
+    LDA energyLevelToGilbyColorMap,X
+    LDX extraAmountToDecreaseEnergyByBottomPlanet : BEQ bottom
+    LDA flicker
+.bottom
+    LDY setToZeroIfOnUpperPlanet : BNE bottom_on
+    LDA #GRAY1
+.bottom_on
+    TAX : LDA gilby_own,X : STA obj_own + 1
+.done
+    RTS
+}
+.flicker EQUB 1
+.energyLevelToGilbyColorMap EQUB &00, &06, &02, &04, &05, &03, &07, &01
+\ own_l for each C64 colour (logical 8 + the BBC colour), greys as blue
+.gilby_own
+    EQUB &80, &AA, &82, &A8, &A2, &88, &A0, &8A
+    EQUB &82, &82, &A2, &A0, &A0, &88, &A8, &A0
+
 .hazel_end
 PRINT "HAZEL free:", HAZEL_END - hazel_end, "bytes"
 
