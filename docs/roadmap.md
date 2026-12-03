@@ -48,3 +48,12 @@ In the C64 the top and bottom planets can be on different planets at once (separ
 
 - tools/make_wavedata.py N writes planet N's records in the fixed layout (levels table, attackWaveData, 2ndStage, first level, the rest). Sizes: planet 1 2440 bytes, planet 2 1960, planet 3 2840, planet 4 2080, planet 5 2160. Slot in HAZEL: 2880 bytes (2935 spare), so planet 3 just fits.
 - Next: bbc/src/wavedata.asm wrapper, waves.asm equates for the fixed addresses and a WAVE1 load at boot, then the warp overlay. Bank 4 has no spare bytes, so the warp code is an overlay (like TITLEX) with a tiny hook.
+
+### Planets 2-5 loading (2026-12-03, step 16c)
+
+- Wave records for planet N: bbc/src/wavedata_N.asm (tools/make_wavedata.py), planet 1's built into HAZEL at WAVEDATA_ORG (also saved as WAVE1); WAVE2-5 on side 2.
+- Sprites per planet: tools/make_sprites.py --planet N --entries 176 (all tables the same size so game code is unchanged). Side 2 files SPnT (table, bank 4 &9800), SPnA/B/C (banks 5, 6, 7). Planet 3 is nearly full and drops odd-x copies for 19 images.
+- Side 2 is assembled alone: tools/make_syms.py takes the addresses of gdraw/grest etc. from the main listing.
+- bbc/src/warp.asm (bank 4): flow_warp_to stops the split, shows the text screen, runs the planet's OSCLI loads (tools/make_warp.py), *LOAD SLICE again (SRLOAD trashes main RAM from &1900), loads WAVEn to &0E00 (not &0D00, the NMI space), copies it into the HAZEL slot, sets the palette entries for the planet, then flow_life (or flow_new_game / flow_attract when a game starts while another planet is loaded: waves_init checks warp_n).
+- Cheat W (hazel.asm) calls it for the next planet. Real warp gates (Gilby flying into a gate) are still to do, and so is independent top/bottom planets.
+- Lesson: SRLOAD clobbers main RAM from PAGE; staging buffers must avoid &0D00-&0DFF while the filing system owns the NMI space.
