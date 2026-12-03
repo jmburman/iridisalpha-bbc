@@ -242,6 +242,19 @@ gilbyCurrentState   = g_state
 \ interpreter, then movement, bullets and the lower planet's bullets.
 .waves_frame
 {
+    \ Gilby flew through a warp gate (gilby.asm): to the planet the
+    \ progress pointer shows, if it is not the one we are on
+    LDA g_gate : CMP #&37 : BEQ gate            \ the gate's middle: &77, &7D
+    CMP #&3D : BNE no_gate
+.gate
+    LDA #0 : STA g_gate
+    LDA g_y : CMP #&50 : BCC no_gate    \ high up the panel is grey: no warp
+    LDA levelEntrySequenceActive : ORA attractModeCountdown
+    ORA gilbyHasJustDied : ORA levelRestartInProgress : BNE no_gate
+    LDX topPlanetPointerIndex : CPX warp_n : BEQ no_gate
+    LDA #0
+    JMP flow_warp_to
+.no_gate
     LDA g_y : STA gilbyVerticalPositionUpperPlanet
     LDA joy : EOR #&FF : STA joystickInput
     JSR PlaySoundEffects

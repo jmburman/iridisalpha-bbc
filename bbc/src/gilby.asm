@@ -20,6 +20,7 @@ G_LAUNCH     = 2        \ LAUNCHED_INTO_AIR
 G_LANDING    = 3        \ LANDED (on the way down)
 G_AIR        = 4        \ AIRBORNE
 
+g_gate = &AC               \ zero page: the map char under Gilby (waves.asm looks for a warp gate)
 YPOS_SURFACE = &6D
 YPOS_TOP     = &38      \ C64 stops at &30; our sky is 8 lines shorter
 GILBY_X      = 76       \ C64 sprite X &B0, in MODE 2 pixels
@@ -102,13 +103,12 @@ ENDMACRO
     JSR map_ptr
     LDA mp+1 : CLC : ADC #12 : STA mp+1     \ layer 3, the bottom row
     LDY #0
-    LDA (mp),Y
-    CMP #&41 - &40 : BEQ land
-    CMP #&43 - &40 : BNE done
-.land
+    LDA (mp),Y : STA g_gate
+    AND #&FD : CMP #&41 - &40 : BNE done        \ land: &41 or &43
     INC g_over_land
 .done
     RTS
+
 }
 
 \ UpdateCurrentGilbySprite
