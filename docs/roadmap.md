@@ -9,7 +9,7 @@ In order:
 Also wanted:
 
 - DONE (step15a): M turns music on/off, S turns sound effects on/off (title and game).
-- Cheat mode keys: infinite lives, infinite energy, level skip, and similar.
+- DONE (step15b): C toggles cheat mode (infinite Gilbies, energy store frozen); while on, N skips a level of the upper planet.
 - Title caterpillar: use the ground Gilby (with legs), not the spacecraft, with a different colour per segment. Needs per-segment colour sprites or plane swaps, and the title palette allows only logical colours 1-3 in the lower half.
 - Still missing from the earlier list: bonus phase, pause modes, easy/hard select, Q quit.
 

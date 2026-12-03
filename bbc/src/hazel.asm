@@ -149,6 +149,7 @@ KEY_E = &DD                     \ INKEY -35
 .enhance_frame
 {
     JSR snd_keys
+    JSR cheat_frame
     SEI
     LDA #3 : STA SYSVIA_ORB     \ keyboard auto-scan off
     LDA #&7F : STA SYSVIA_DDRA
@@ -175,12 +176,10 @@ KEY_E = &DD                     \ INKEY -35
 }
 .enhanced EQUB 0
 
-\ M: music on/off, S: sound effects on/off (the same mutes as the title's)
-.snd_keys
+\ A = key code EOR &FF, X = its edge slot (kept): Z clear if the key has
+\ just gone down
+.kedge
 {
-    LDX #0 : LDA #(&9A EOR &FF) : JSR tog
-    INX : LDA #(&AE EOR &FF)
-.tog
     SEI
     PHA : LDA #3 : STA SYSVIA_ORB
     LDA #&7F : STA SYSVIA_DDRA
@@ -192,11 +191,47 @@ KEY_E = &DD                     \ INKEY -35
     TAY
     LDA sk_edge,X : EOR #&FF : STA sk_edge,X : TYA : AND sk_edge,X : PHA
     TYA : STA sk_edge,X : PLA
-    BEQ no
-    LDA mutes,X : EOR #15 : STA mutes,X
-.no RTS
+    RTS
 }
-.sk_edge EQUB 0, 0
+.sk_edge EQUB 0, 0, 0, 0
+
+\ M: music on/off, S: sound effects on/off (the same mutes as the title's)
+.snd_keys
+{
+    LDX #0 : LDA #(&9A EOR &FF) : JSR kedge
+    BEQ s
+    LDA mutes : EOR #15 : STA mutes
+.s  INX : LDA #(&AE EOR &FF) : JSR kedge
+    BEQ done
+    LDA mutes + 1 : EOR #15 : STA mutes + 1
+.done RTS
+}
+
+\ Cheat mode: C switches it on and off (a red C in the panel). While on:
+\ Gilby has three lives, the energy store doesn't run down, and N skips
+\ to the next level of the upper planet.
+.cheat_frame
+{
+    LDX #2 : LDA #(&AD EOR &FF) : JSR kedge
+    BEQ keep
+    LDA cheat : EOR #1 : STA cheat
+.keep
+    LDA cheat : BEQ off
+    LDA #&43 : STA PANEL_CH + 58
+    LDA #RED : STA PANEL_COL + 58
+    LDA #2 : STA gilbiesLeft
+    LDA #&80 : STA updateEnergyStorageInterval
+    LDX #3 : LDA #(&AA EOR &FF) : JSR kedge
+    BEQ done
+    LDX oldTopPlanetIndex
+    LDA #1 : STA enemiesKilledTopPlanetsSinceLastUpdate,X
+    JMP UpdateTopPlanetProgressData
+.off
+    LDA #&20 : STA PANEL_CH + 58
+.done
+    RTS
+}
+.cheat EQUB 0
 .enh_down EQUB 0
 
 \ ---- The starfield (C64 lines 5526-5545, 6176-6210, 6345-6380).
