@@ -57,3 +57,11 @@ In the C64 the top and bottom planets can be on different planets at once (separ
 - bbc/src/warp.asm (bank 4): flow_warp_to stops the split, shows the text screen, runs the planet's OSCLI loads (tools/make_warp.py), *LOAD SLICE again (SRLOAD trashes main RAM from &1900), loads WAVEn to &0E00 (not &0D00, the NMI space), copies it into the HAZEL slot, sets the palette entries for the planet, then flow_life (or flow_new_game / flow_attract when a game starts while another planet is loaded: waves_init checks warp_n).
 - Cheat W (hazel.asm) calls it for the next planet. Real warp gates (Gilby flying into a gate) are still to do, and so is independent top/bottom planets.
 - Lesson: SRLOAD clobbers main RAM from PAGE; staging buffers must avoid &0D00-&0DFF while the filing system owns the NMI space.
+
+### Independent top/bottom planets: verdict (2026-12-03)
+
+Not feasible in the current memory layout. Two different planets at once would need both planets' sprite sets resident (planet 1 alone fills banks 5-7, about 43 KB; planets 2-5 about 26 KB each, with only the player, bullets and Gilby shared), two planet pictures (6 KB each, bank 7), and two wave record slots (HAZEL has 9 bytes free and one slot is 2840). Warping the halves independently would also mean reloading sprites mid-level. Left as "both halves always show the same planet".
+
+### Bonus phase (c64/src/bonusphase.asm, 3097 lines)
+
+A separate vertically scrolling game, so it can be an overlay loaded from disc over the main game's memory (like warp), which is how it can fit. Next: read how the C64 enters and leaves it and what it needs from the main game.
