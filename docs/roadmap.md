@@ -43,3 +43,8 @@ DONE (step15d): three teletext instruction pages (game, controls, cheats and pro
 ### Open design question (2026-12-03)
 
 In the C64 the top and bottom planets can be on different planets at once (separate topPlanetPointerIndex / bottomPlanetPointerIndex, separate warp gates). Our memory holds one planet's pictures, waves and sprites. Decided by Jools (2026-12-03): both planets warp together now (they always show the same planet); independent planets later if memory allows.
+
+### Progress on per-planet data (2026-12-03)
+
+- tools/make_wavedata.py N writes planet N's records in the fixed layout (levels table, attackWaveData, 2ndStage, first level, the rest). Sizes: planet 1 2440 bytes, planet 2 1960, planet 3 2840, planet 4 2080, planet 5 2160. Slot in HAZEL: 2880 bytes (2935 spare), so planet 3 just fits.
+- Next: bbc/src/wavedata.asm wrapper, waves.asm equates for the fixed addresses and a WAVE1 load at boot, then the warp overlay. Bank 4 has no spare bytes, so the warp code is an overlay (like TITLEX) with a tiny hook.
