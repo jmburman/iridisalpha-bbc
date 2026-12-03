@@ -2963,36 +2963,6 @@ attackShipsMSBXPosOffsetArray = P%-&01
 .borderFlashControl2 EQUB &02
 .borderFlashControl1 EQUB &01
 
-\ ---- C64 iridisalpha.asm lines 4266-4297: the points multiplier, which
-\ depends on Gilby's speed, shown as "#n" in the panel (LINE22_COL23)
-.UpdateDisplayedScoringRate
-{
-    LDA #&23 : STA PANEL_CH + 63
-    LDA #WHITE : STA PANEL_COL + 63
-    LDA currentGilbySpeed
-    BPL pos
-    EOR #&FF
-    CLC : ADC #&01
-.pos
-    TAX
-    LDA scoreToScoringRateMap,X
-    TAY
-    LDA scoringRateToScoreMap,Y
-    CLC : ADC #&30
-    STA PANEL_CH + 64
-    LDA scoreColors,Y
-    STA PANEL_COL + 64
-    STY lastRegisteredScoringRate
-    RTS
-}
-.scoreToScoringRateMap
-    EQUB &00, &00, &01, &01, &01, &01, &02, &02
-    EQUB &02, &02, &02, &02, &02, &02, &03, &03
-    EQUB &04, &04, &03, &02, &02, &01, &01, &01
-    EQUB &01, &01, &01, &01, &01, &01
-.scoringRateToScoreMap EQUB &00, &01, &02, &04, &08
-.scoreColors EQUB BLUE, PURPLE, GREEN, YELLOW, WHITE
-
 INCLUDE "bbc/src/sound.asm"
 
 \ Cursor off; planet 1 palette: C64 brown -> red, light blue -> blue,

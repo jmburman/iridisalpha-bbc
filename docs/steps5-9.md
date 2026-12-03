@@ -1,6 +1,6 @@
 # Steps 5 to 9: from slice to a playable game
 
-Status 2026-12-03. Disc: `iridis-step10.ssd` (branch `claude/project-thread-svw3ps`).
+Status 2026-12-03. Disc: `iridis-step11.ssd` (branch `claude/project-thread-svw3ps`).
 
 The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
 its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
@@ -68,9 +68,16 @@ Changed for the BBC:
 | Where | Free |
 |---|---|
 | Main RAM (&1A00-&2FFF) | 39 bytes |
-| Bank 4 GAME (&8340-&97FF) | 2 bytes |
-| Bank 4 WAVES (&9E00-&BFFF) | 35 bytes |
+| Bank 4 GAME (&8340-&97FF) | 97 bytes |
+| Bank 4 WAVES (&9E00-&BFFF) | 119 bytes |
+| HAZEL (&C600-&D8FF) | 4,670 bytes |
 | Banks 5, 6, 7 (sprites) | 64, 12 and 182 bytes |
+
+HAZEL (step 11, `hazel.asm`): the Master's filing system RAM at &C000-&DFFF. The DFS keeps its workspace in
+&C000-&C5FF and the MOS in &D900-&DFFF, so &C600-&D8FF is ours. It's paged in for the whole of play (ACCCON bit 3),
+which hides the MOS's VDU code, so it's paged out again before anything prints. In jsbeeb, filling &C600-&D8FF with
+junk didn't stop TITLE reloading, and no MOS code below &E000 runs during play. The entropy and scoring rate code
+live there now. Not yet checked in BeebEm.
 
 Space was found for steps 7 and 9 by drawing the dormant planet's text with the panel's glyphs (768 bytes of
 pre-expanded font gone) and by working out panel cell addresses instead of tabling them (480 bytes).

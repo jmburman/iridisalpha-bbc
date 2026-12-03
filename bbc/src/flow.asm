@@ -54,6 +54,7 @@
     CPX #vdu_init_end - vdu_init
     BNE vdu
     LDA SYSVIA_IER : STA saved_ier
+    LDA ACCCON : ORA #8 : STA ACCCON    \ HAZEL in (hazel.asm)
     JMP game_run
 }
 
@@ -109,6 +110,7 @@
 .split_stop
 {
     SEI
+    LDA ACCCON : AND #&F7 : STA ACCCON  \ HAZEL out, the MOS back in
     LDA split_old_irq1v : STA IRQ1V
     LDA split_old_irq1v + 1 : STA IRQ1V + 1
     LDA #&7F : STA UVIA_IER : STA SYSVIA_IER
