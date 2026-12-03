@@ -95,31 +95,62 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     JSR MapPlanetProgressToLevelText
     JMP flow_life
 }
+\ The bonus phase (bonus.asm): load it into bank 5, switch to it. The code
+\ that switches banks runs from main RAM (TRAMP).
+.flow_bonus
+{
+    LDX #&FF : TXS
+    JSR split_stop
+    JSR text_mode
+    LDX #LO(cmd) : LDY #HI(cmd) : JSR OSCLI
+    LDX #tr_end - tr
+.cp LDA tr,X : STA &0900,X
+    DEX : BPL cp
+    JMP &0900
+.tr
+    LDA #5 : STA &F4 : STA &FE30
+    JMP &8000
+.tr_end
+.cmd EQUS "SRLOAD BONUS 8000 5 Q", 13
+}
+
+\ The bonus phase is over (bonus.asm): the same planet again, then play on
+.flow_bonus_done
+    LDX warp_n
+    LDA #0
+    JMP flow_warp_to
+
 \ F1: pause (hazel.asm cheat_frame calls this once a frame). The game
 \ stops until F1 is pressed again; the sound chip is silenced meanwhile.
 .pause_check
 {
-    JSR f1_down : BEQ out
+    LDA cheat : BEQ nob
+    LDA #&64 : JSR key_down : BEQ nob       \ B (with a cheat on): the bonus phase
+    JMP flow_bonus
+.nob
+    LDA #&71 : JSR key_down : BEQ out
     LDA #&9F : JSR sn_write
     LDA #&BF : JSR sn_write
     LDA #&DF : JSR sn_write
     LDA #&FF : JSR sn_write
 .rel1
-    JSR f1_down : BNE rel1
+    LDA #&71 : JSR key_down : BNE rel1
 .wait
-    JSR f1_down : BEQ wait
+    LDA #&71 : JSR key_down : BEQ wait
 .rel2
-    JSR f1_down : BNE rel2
+    LDA #&71 : JSR key_down : BNE rel2
 .out
     RTS
 }
-\ Z clear if F1 is down (read straight from the keyboard matrix)
-.f1_down
+\ A = the key's matrix number: Z clear if it is down (read straight from
+\ the keyboard matrix)
+.key_down
 {
     SEI
+    PHA
     LDA #3 : STA SYSVIA_ORB
     LDA #&7F : STA SYSVIA_DDRA
-    LDA #&71 : STA SYSVIA_ORA_NH
+    PLA : STA SYSVIA_ORA_NH
     LDA SYSVIA_ORA_NH
     LDX #&0B : STX SYSVIA_ORB
     CLI
