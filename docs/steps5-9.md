@@ -1,6 +1,6 @@
 # Steps 5 to 9: from slice to a playable game
 
-Status 2026-12-03. Disc: `iridis-step13.ssd` (branch `claude/project-thread-svw3ps`).
+Status 2026-12-03. Disc: `iridis-step13b.ssd` (branch `claude/project-thread-svw3ps`).
 
 The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
 its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
@@ -42,8 +42,10 @@ Changed for the BBC:
   are MODE 2, so the stripes have the C64's seven colours (orange is red and yellow lines alternating) and each
   letter has its own colour, which cycle as the C64's sprites do. `title_frame` (title.asm) switches the ULA to
   MODE 2 at the vsync and back to MODE 1 at line 96 for the alpha and the text, timed by the User VIA, so
-  TITLE_SPLIT is a measured number (8095 microseconds from the vsync flag, tuned in jsbeeb). The alpha is 10
-  lines lower than the C64's so it sits wholly in the MODE 1 part. The loading screen (!BOOT) is the old
+  TITLE_SPLIT is a measured number (7964 microseconds from the vsync flag). It has to land in a line's blanking
+  (the last 24 of its 64 microseconds), or the mode change leaves red dashes, and in the black band the picture
+  keeps between the stripes (line 93) and the alpha (line 98). The alpha is 12 lines lower than the C64's so it
+  sits wholly in the MODE 1 part. The loading screen (!BOOT) is the old
   all-MODE 1 picture, TITLE. The jumping Gilbies and the stars aren't there. The text lines name the BBC keys, and
   "SPACE EASY/HARD", F1 pause and Q quit are left out because they aren't ported.
 - **Starfield.** The C64 shows one sprite as 15 dashes down the whole screen, behind the planets. The planets scroll

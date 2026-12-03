@@ -102,6 +102,9 @@ def main():
         for y in range(8):
             if not (mem[y] & 1):
                 continue
+            if r == 6 and y >= 5:
+                continue            # a black band between the stripes and the alpha,
+                                    # where title.asm switches modes
             c = stripe_colours[r] or (1 if y % 2 == 0 else 2)
             for x in range(320):
                 p2[(c64row + ROW_OFFSET) * 8 + y][x] = c
@@ -124,9 +127,9 @@ def main():
                             canvas[y][x] = c
     for k, (ptr, x) in enumerate(letters):
         sprite2(p2, ptr, x, 0x40, True, True, {0: None, 1: 14, 2: 8 + k, 3: 0})
-    # the alpha, 10 lines lower, in the MODE 1 part (white = 3)
+    # the alpha, 12 lines lower, in the MODE 1 part (white = 3)
     p1 = [[0] * 320 for _ in range(256)]
-    sprite2(p1, 0xF5, 0xFF, 0x70, False, False, {1: 3}, dy0=10)
+    sprite2(p1, 0xF5, 0xFF, 0x70, False, False, {1: 3}, dy0=12)
     for y in range(LOGO_ROWS * 8, 256):
         for x in range(320):
             if px[y][x] == 3:

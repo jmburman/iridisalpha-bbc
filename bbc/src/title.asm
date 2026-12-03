@@ -53,7 +53,7 @@ OSCLI = &FFF7
 \ Interrupts are off meanwhile. The vsync flag is the System VIA's; the
 \ timer (User VIA T2) counts microseconds from it to line 96: 40 lines
 \ from the vsync to the first line, then 96 of 64us.
-TITLE_SPLIT = 8095
+TITLE_SPLIT = 7964
 
 .title_frame
 {
