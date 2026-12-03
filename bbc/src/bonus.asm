@@ -781,7 +781,7 @@ PANEL_ROW = 22                  \ window row of the first strip
 .bp_render_panel
 {
     LDA #LO(PANEL) : STA dst : LDA #HI(PANEL) : STA dst + 1
-    LDX #4 : LDY #0 : TYA
+    LDX #5 : LDY #0 : TYA
 .z  STA (dst),Y : INY : BNE z
     INC dst + 1 : DEX : BNE z
     LDX #0
