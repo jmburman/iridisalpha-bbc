@@ -42,7 +42,7 @@ OSCLI = &FFF7
     \ after four tunes, attract mode
     LDA f7PressedOrTimedOutToAttractMode
     CMP #4 : BNE loop
-    JMP flow_attract
+    JMP hs_attract              \ the high scores, then attract mode
 .play
     JMP flow_new_game
 .load_title

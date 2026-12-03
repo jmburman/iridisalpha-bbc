@@ -212,7 +212,7 @@
     LDY #11 : JSR txt_str
     LDA #250 : JSR wait_frames
     LDA #100 : JSR wait_frames
-    JMP flow_start              \ title.asm
+    JMP hs_game_over            \ warp.asm: high scores, then the title
 }
 
 \ Restart message A (0-15) from txtRestartLevelMsg: 0-7 on row 4,

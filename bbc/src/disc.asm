@@ -16,6 +16,7 @@ CLEAR &8000, &9800
 INCLUDE "bbc/src/panel.asm"
 INCLUDE "bbc/src/hazel.asm"
 INCLUDE "bbc/src/titlex.asm"
+INCLUDE "bbc/src/hiscore.asm"
 PUTFILE "build/planet1.bin", "PLANET1", &8000
 PUTFILE "build/loading.bin", "LOADING", &3000
 PUTFILE "build/title2.bin", "TITLE2", &3000
