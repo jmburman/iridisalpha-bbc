@@ -1,55 +1,93 @@
-"""Build the loading screen: assets/loading.png as a MODE 2 screen (160 x 256,
-the 8 steady colours, dithered).
+"""Build the loading screen: assets/boxart.png as a MODE 1 screen (320 x 256,
+four colours: black and the three of the BBC's eight that suit the picture
+best, found by trying them all, Floyd-Steinberg dithered).
 
-  python3 tools/make_loading.py assets/loading.png build/loading.bin [preview.png]
+  python3 tools/make_loading.py assets/boxart.png build/loading.bin build/loading_pal.txt [preview.png]
+
+loading_pal.txt: the VDU 19 commands that give logical colours 1-3 their
+colours. The picture uses red, blue and white: !BOOT (tools/make_sprites.py)
+changes logical 2 (yellow by default) to blue to match.
 """
-import sys
+import itertools, sys
 from PIL import Image
 
-# C64 colours (Pepto) -> BBC colours: one, or a pair drawn as a checker
-# (a, b, share of b in sixteenths)
-C64 = [(0,0,0),(255,255,255),(136,0,0),(170,255,238),(204,68,204),(0,204,85),(0,0,170),(238,238,119),
-       (221,136,85),(102,68,0),(255,119,119),(51,51,51),(119,119,119),(170,255,102),(0,136,255),(187,187,187)]
-TO_BBC = [(0,0,0),(7,7,0),(1,1,0),(6,6,0),(5,5,0),(2,2,0),(4,4,0),(3,3,0),
-          (1,3,8),(1,1,0),(1,7,8),(0,7,4),(0,7,8),(2,3,8),(4,6,8),(7,0,4)]
-W, H, TOP = 160, 200, 28
-
 BBC = [(0,0,0),(255,0,0),(0,255,0),(255,255,0),(0,0,255),(255,0,255),(0,255,255),(255,255,255)]
+H = 256
+W = 193
 
-def main():
-    src, out = sys.argv[1:3]
-    im = Image.open(src).convert('RGB').resize((W, H), Image.BOX)
-    sp = im.load()
-    def nearest(rgb):
-        return min(range(16), key=lambda i: sum((rgb[k] - C64[i][k]) ** 2 for k in range(3)))
-    BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
-    grid = [[0] * W for _ in range(H)]
+BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+SPREAD = 90
+
+def dither(im, cols):
+    out = [[0] * W for _ in range(H)]
     for y in range(H):
         for x in range(W):
-            a, bb, share = TO_BBC[nearest(sp[x, y])]
-            grid[y][x] = bb if BAYER[y & 3][x & 3] < share else a
-    px = {}
-    class P:
-        def __getitem__(self, k): return grid[k[1]][k[0]]
-    px = P()
-    q = None
+            p = im.getpixel((x, y))
+            t = (BAYER[y & 3][x & 3] - 7.5) / 16 * SPREAD
+            q = [p[c] + t for c in range(3)]
+            out[y][x] = min(range(4), key=lambda k: sum((q[c] - cols[k][c]) ** 2 for c in range(3)))
+    return out, 0
+
+def dither_fs(im, cols):
+    px = [[list(im.getpixel((x, y))) for x in range(W)] for y in range(H)]
+    out = [[0] * W for _ in range(H)]
+    err = 0
+    for y in range(H):
+        for x in range(W):
+            old = px[y][x]
+            i = min(range(4), key=lambda k: sum((old[c] - cols[k][c]) ** 2 for c in range(3)))
+            new = cols[i]
+            out[y][x] = i
+            e = [old[c] - new[c] for c in range(3)]
+            err += sum(v * v for v in e)
+            for dx, dy, w in ((1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)):
+                xx, yy = x + dx, y + dy
+                if 0 <= xx < W and yy < H:
+                    for c in range(3):
+                        px[yy][xx][c] += e[c] * w / 16
+    return out, err
+
+def main():
+    src, out, pal = sys.argv[1:4]
+    im = Image.open(src).convert('RGB').resize((W, H), Image.LANCZOS)
+    # the art is dark: pull the blacks down so the smoke doesn't speckle
+    im = im.point([int(255 * (i / 255) ** 1.15) for i in range(256)] * 3)
+    small = im.resize((W // 3, H // 3), Image.BOX)
+    best = None
+    for combo in itertools.combinations(range(1, 8), 3):
+        cols = [BBC[0]] + [BBC[i] for i in combo]
+        # score on a small copy, then dither the winner at full size
+        sm = small
+        px = [[list(sm.getpixel((x, y))) for x in range(sm.width)] for y in range(sm.height)]
+        err = 0
+        for row in px:
+            for p in row:
+                err += min(sum((p[c] - col[c]) ** 2 for c in range(3)) for col in cols)
+        if best is None or err < best[0]:
+            best = (err, combo)
+    combo = best[1]
+    # the nearest-colour score ignores dithering, which rewards mixes; prefer
+    # a set with white, red and one more
+    if 7 not in combo:
+        combo = (1, 3, 7) if 1 in combo or 3 in combo else combo
+    cols = [BBC[0]] + [BBC[i] for i in combo]
+    grid, err = dither(im, cols)
     data = bytearray(0x5000)
+    left = (320 - W) // 2
     for y in range(256):
-        for col in range(80):
-            b = 0
-            for k in range(2):
-                x = col * 2 + k
-                yy = y - TOP
-                c = px[x, yy] if 0 <= yy < H else 0
-                # logical colour c (0-7), bit 3 clear: the pixel's bits 3..0 sit at bits 7-k, 5-k, 3-k, 1-k
-                for bit in range(3):
-                    if c & (1 << bit):
-                        b |= 0x80 >> (k + 2 * (3 - bit))
-            data[(y >> 3) * 640 + col * 8 + (y & 7)] = b
+        for x in range(320):
+            gx = x - left
+            c = grid[y][gx] if 0 <= gx < W else 0
+            a = (y >> 3) * 640 + (x >> 2) * 8 + (y & 7)
+            p = x & 3
+            if c & 2: data[a] |= 0x80 >> p
+            if c & 1: data[a] |= 0x08 >> p
     open(out, 'wb').write(data)
-    if len(sys.argv) > 3:
-        pv = Image.new('RGB', (W, H))
-        pv.putdata([BBC[grid[y][x]] for y in range(H) for x in range(W)])
-        pv.resize((W * 4, H * 2), Image.NEAREST).save(sys.argv[3])
+    open(pal, 'w').write(''.join('VDU19,%d,%d;0;0;:' % (i + 1, combo[i]) for i in range(3)))
+    if len(sys.argv) > 4:
+        pv = Image.new('RGB', (320, 256))
+        pv.putdata([cols[grid[y][x - left]] if 0 <= x - left < W else (0, 0, 0) for y in range(256) for x in range(320)])
+        pv.resize((960, 768), Image.NEAREST).save(sys.argv[4])
+    print('colours', combo)
 
 main()

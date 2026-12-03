@@ -1,6 +1,6 @@
 # Steps 5 to 9: from slice to a playable game
 
-Status 2026-12-03. Disc: `iridis-step13c.ssd` (branch `claude/project-thread-svw3ps`).
+Status 2026-12-03. Disc: `iridis-step14b.ssd` (branch `claude/project-thread-svw3ps`).
 
 The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
 its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
@@ -102,5 +102,5 @@ Once the lower planet woke, ships entering from below the play area (lines past 
 ### Step 14: original or enhanced, a new loading screen, a livelier title
 
 - E toggles original and enhanced during play (a yellow E in the panel shows enhanced). Enhancements are our changes to what the C64 does; original is the C64. So far one: the panel isn't greyed while Gilby is high. `enhanced` is in hazel.asm, which also reads the key.
-- The loading screen is assets/loading.png (the C64 title picture) converted to MODE 2 by tools/make_loading.py (file LOADING). !BOOT shows it with MODE 2 now.
+- The loading screen is the box art (assets/boxart.png) in MODE 1 with red, blue and white, ordered-dithered (tools/make_loading.py, file LOADING); !BOOT sets logical colour 2 to blue.
 - Title screen: four credit lines below the text; a starfield (the C64's stars below the stripes, drawn into empty bytes only); a caterpillar of five hopping Gilbies (C64 jumping Gilby positions, small 16 x 12 pixel versions). The code is TITLEX at &0400 (the title loads it each time, as the game uses that space for ship save blocks), its pictures TITLEG at &0F00 (bank 4 had no room). The caterpillar is drawn right after the mode split and erased once the beam has passed (T2 high byte &E5, 15ms after the vsync), so it doesn't tear. The bottom palette (logical 1 cycles through the rainbow) is written entry by entry, logical 0's first, so the first line after the split stays black.
