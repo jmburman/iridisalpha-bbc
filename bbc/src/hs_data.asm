@@ -8,6 +8,9 @@ HS_OVER = &0400                 \ the overlay's entry points
 HS_SHOW = &0403
 OSRDCH = &FFE0
 
+\ 0 easy, 1 hard (the title's SPACE key toggles it; hazel.asm reads it)
+.difficulty EQUB 0
+
 .hs_table
     EQUS "0068000YAK "
     EQUS "0065535RATT"
@@ -29,6 +32,44 @@ OSRDCH = &FFE0
     EQUS "0001000INTI"
     EQUS "0000900GIJO"
     EQUS "0000800LAMA"
+
+\ The title's SPACE key (titlex.asm): easy <-> hard, and the word shown at
+\ the end of the last line (C64 line 20, column 36)
+.title_diff
+    LDA difficulty : EOR #1 : STA difficulty
+.title_draw_diff
+{
+    LDX #20 : LDY #4 : JSR txt_pos      \ (txt_pos drops the carry for columns of 32 up)
+    INC pp + 1 : INC pp + 1             \ plus 32 columns
+    LDA difficulty : BNE hard
+    LDA #LO(t_easy) : LDX #HI(t_easy) : BNE go
+.hard
+    LDA #LO(t_hard) : LDX #HI(t_hard)
+.go
+    LDY #4 : JMP txt_white
+.t_easy EQUS "EASY"
+.t_hard EQUS "UGH!"
+}
+
+\ The title's keys, called each frame by titlex.asm
+.title_keys                           \ M: music on/off, S: sound effects on/off
+{
+    LDX #&9D : LDA #2 : JSR tog     \ SPACE: easy / hard
+    LDX #&9A : LDA #0 : JSR tog
+    LDX #&AE : LDA #1
+.tog                            \ X = INKEY code, A = which (index into mutes)
+    PHA : LDA #&81 : LDY #&FF : JSR OSBYTE
+    PLA : TAX
+    LDA edge,X : EOR #&FF : STA edge,X : TYA : AND edge,X : PHA
+    TYA : STA edge,X : PLA
+    BEQ no
+    CPX #2 : BNE mute
+    JMP title_diff
+.mute
+    LDA mutes,X : EOR #15 : STA mutes,X
+.no RTS
+.edge EQUB 0, 0, 0
+}
 
 \ After GAME OVER: enter a name if the score is good enough, then the title
 .hs_game_over

@@ -40,24 +40,9 @@ GUARD &07F4
 .gv   EQUB 7, 0, 6, 0
 .tmpv EQUB 0
 
-.keys                           \ M: music on/off, S: sound effects on/off
-{
-    LDX #&9A : LDA #0 : JSR tog
-    LDX #&AE : LDA #1
-.tog                            \ X = INKEY code, A = which (index into mutes)
-    PHA : LDA #&81 : LDY #&FF : JSR &FFF4
-    PLA : TAX
-    LDA edge,X : EOR #&FF : STA edge,X : TYA : AND edge,X : PHA
-    TYA : STA edge,X : PLA
-    BEQ no
-    LDA mutes,X : EOR #15 : STA mutes,X
-.no RTS
-.edge EQUB 0, 0
-}
-
 .frame
 {
-    JSR keys
+    JSR title_keys              \ hs_data.asm (bank 4)
     JSR pal
     JSR stars
     LDA gph : CMP #1 : BNE still
@@ -312,7 +297,8 @@ NG = 5
 \ the caterpillar's pictures are a file of their own, TITLEG, at &0F00
 .init
     LDX #LO(load_g) : LDY #HI(load_g)
-    JMP OSCLI
+    JSR OSCLI
+    JMP title_draw_diff
 .load_g EQUS "LOAD TITLEG F00", 13
 GILDATA = &0F00
 

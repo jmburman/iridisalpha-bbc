@@ -36,6 +36,7 @@ PAGES = [
         (WHITE, 'M             music on / off'),
         (WHITE, 'S             sound effects on / off'),
         (WHITE, 'E             original / enhanced'),
+        (WHITE, 'SPACE         easy / hard (title)'),
         (WHITE, 'Q             quit the game'),
         (WHITE, 'ESCAPE        back to the title'),
         None,

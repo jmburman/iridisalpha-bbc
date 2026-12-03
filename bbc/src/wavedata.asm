@@ -9,7 +9,7 @@
 \   +40   attackWaveData
 \   +80   planet1Level1Data2ndStage
 \   +120  planet1Level1Data
-WAVEDATA_SIZE = 2880
+WAVEDATA_SIZE = 2840
 WAVEDATA_ORG  = HAZEL_GEN - WAVEDATA_SIZE
 levelDataPerPlanet        = WAVEDATA_ORG
 attackWaveData            = WAVEDATA_ORG + 40
