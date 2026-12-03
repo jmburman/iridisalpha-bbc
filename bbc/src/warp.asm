@@ -101,6 +101,7 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 {
     LDX #&FF : TXS
     JSR split_stop
+    LDA IRQ1V : STA bonus_irq : LDA IRQ1V + 1 : STA bonus_irq + 1   \ the MOS's, for the way back
     JSR text_mode
     LDX #LO(cmd) : LDY #HI(cmd) : JSR OSCLI
     LDX #tr_end - tr
@@ -115,7 +116,10 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 }
 
 \ The bonus phase is over (bonus.asm): the same planet again, then play on
+.bonus_irq EQUW 0
 .flow_bonus_done
+    LDA bonus_irq : STA split_old_irq1v         \ (the bonus phase has trashed main RAM)
+    LDA bonus_irq + 1 : STA split_old_irq1v + 1
     LDA &0BFD : BEQ no_life
     LDA #0 : STA &0BFD
     INC gilbiesLeft
