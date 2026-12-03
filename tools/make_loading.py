@@ -56,9 +56,9 @@ def main():
     cols = [BBC[0]] + [BBC[i] for i in combo]
     # the art: the box art below the title area
     art = Image.open(src).convert('RGB')
-    art = art.crop((0, 262, art.width, art.height))
-    ah = H - LOGO_H - 2
-    aw = round(art.width * ah / art.height)
+    art = art.crop((30, 262, art.width - 30, 860))   # sides trimmed, nothing below the legs
+    ah = H - LOGO_H - 1
+    aw = 320   # stretched to the full width
     art = art.resize((aw, ah), Image.LANCZOS)
     art = art.point([int(255 * (i / 255) ** 1.15) for i in range(256)] * 3)
     logo = Image.open('assets/logo_c64.png').convert('RGB').resize((LOGO_W, LOGO_H), Image.LANCZOS)
@@ -73,7 +73,7 @@ def main():
             grid[y][(320 - LOGO_W) // 2 + x] = g_logo[y][x]
     for y in range(ah):
         for x in range(aw):
-            grid[LOGO_H + 2 + y][(320 - aw) // 2 + x] = g_art[y][x]
+            grid[LOGO_H + 1 + y][(320 - aw) // 2 + x] = g_art[y][x]
     data = bytearray(0x5000)
     for y in range(256):
         for x in range(320):
