@@ -16,9 +16,19 @@ build/planet1.bin: tools/make_planet.py tools/c64mem.py c64/src/graphics/planet_
 	mkdir -p build
 	$(PYTHON) -I tools/make_planet.py 1 $@
 
-build/sprites.asm build/sprite_defs.asm build/boot.txt: tools/make_sprites.py tools/c64mem.py c64/src/graphics/sprites.asm c64/src/graphics/charset.asm c64/src/graphics/enemy_sprites.asm bbc/src/wavedata_1.asm
+# Every planet has its own sprite set (the enemies its waves use); all
+# tables have the same SPRITE_ENTRIES rows so the game code does not change.
+SPRITE_ENTRIES = 176
+SPRITES2 = $(foreach n,2 3 4 5,build/sprites_$(n).asm build/load_$(n).txt)
+SPRITE_SRC = tools/make_sprites.py tools/c64mem.py c64/src/graphics/sprites.asm c64/src/graphics/charset.asm c64/src/graphics/enemy_sprites.asm bbc/src/wavedata_*.asm
+
+build/sprites.asm build/sprite_defs.asm build/boot.txt: $(SPRITE_SRC)
 	mkdir -p build
-	$(PYTHON) -I tools/make_sprites.py build/sprites.asm build/sprite_defs.asm build/boot.txt bbc/src/wavedata_1.asm
+	$(PYTHON) -I tools/make_sprites.py build/sprites.asm build/sprite_defs.asm build/boot.txt bbc/src/wavedata_1.asm --entries $(SPRITE_ENTRIES)
+
+$(SPRITES2): $(SPRITE_SRC) build/sprite_defs.asm
+	mkdir -p build
+	for n in 2 3 4 5; do $(PYTHON) -I tools/make_sprites.py build/sprites_$$n.asm build/defs_$$n.asm build/load_$$n.txt bbc/src/wavedata_$$n.asm --planet $$n --entries $(SPRITE_ENTRIES) && cmp build/sprite_defs.asm build/defs_$$n.asm || exit 1; done
 
 build/panel_data.asm: tools/make_panel.py tools/c64mem.py c64/src/graphics/charset.asm c64/src/iridisalpha.asm
 	mkdir -p build
@@ -47,7 +57,15 @@ $(SSD): build/instr.asm bbc/src/*.asm build/planet1.bin build/sprites.asm build/
 	mkdir -p build
 	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
 
-build/side2.ssd: bbc/src/disc2.asm build/planet2.bin build/planet3.bin build/planet4.bin build/planet5.bin
+# one planet's wave records and sprite routines, each in its own scope
+build/side2_2.asm build/side2_3.asm build/side2_4.asm build/side2_5.asm: $(SPRITES2) bbc/src/wavedata_*.asm
+	for n in 2 3 4 5; do ( echo 'CLEAR &0000, &FFFF'; echo '{'; echo 'ORG WAVEDATA_ORG'; cat bbc/src/wavedata_$$n.asm; echo "SAVE \"WAVE$$n\", WAVEDATA_ORG, wd_end"; echo '}'; echo 'CLEAR &0000, &FFFF'; echo '{'; cat build/sprites_$$n.asm; echo '}' ) > build/side2_$$n.asm; done
+
+# main-program addresses the side 2 sprite routines call
+build/syms.asm: $(SSD) $(SPRITES2) tools/make_syms.py
+	$(PYTHON) -I tools/make_syms.py build/listing.txt $@ $(foreach n,2 3 4 5,build/sprites_$(n).asm)
+
+build/side2.ssd: bbc/src/disc2.asm build/syms.asm build/side2_2.asm build/side2_3.asm build/side2_4.asm build/side2_5.asm build/sprite_defs.asm build/planet2.bin build/planet3.bin build/planet4.bin build/planet5.bin
 	$(BEEBASM) -i bbc/src/disc2.asm -do $@ -opt 3 -title IRIDIS2 -v > build/listing2.txt
 
 build/iridis.dsd: $(SSD) build/side2.ssd tools/make_dsd.py
