@@ -23,3 +23,5 @@ A. Per-planet build. make_sprites.py and extract_waves.py take a planet number; 
 B. A debug start (cheat mode key or build option) that begins on planet N, so each planet can be tested alone in jsbeeb.
 C. The warp itself: warp gate hit sets the planet for warp (C64 lines 1937-1970), PerformPlanetWarp (2821-3020) with its sound and WriteInitialWarpStateToScreen, DrawLevelEntryAndWarpGilbyAnimation (4171). Disc loads happen behind a warp screen.
 D. Memory: bank 4 GAME is full, so any new C64 code goes in HAZEL or a per-planet overlay.
+
+DONE (step15d): three teletext instruction pages (game, controls, cheats and progress) before the loading screen, SPACE to continue. tools/make_instructions.py writes build/instr.asm (the INSTR program, run first from !BOOT). Edit the PAGES list there when keys or features change.
