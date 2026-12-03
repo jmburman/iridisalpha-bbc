@@ -65,3 +65,15 @@ Not feasible in the current memory layout. Two different planets at once would n
 ### Bonus phase (c64/src/bonusphase.asm, 3097 lines)
 
 A separate vertically scrolling game, so it can be an overlay loaded from disc over the main game's memory (like warp), which is how it can fit. Next: read how the C64 enters and leaves it and what it needs from the main game.
+
+
+## Bonus phase (step 19b)
+Done: scrolling map, Gilby recoil steering, faces panel, wall/tile reactions, finish tile, timer,
+iBall enemy (head plus three followers on a 64-step trail), iBall collisions costing a face,
+Gilby's bullets stunning the iBall, sorry and bounty screens with counting, extra Gilby (cap 3),
+real trigger when bonusPhaseEarned is set (hazel pause_check), sound blips on the SN76489.
+Known rough edges: sprites flicker a little when the frame takes longer than 20 ms (no double
+buffer); bullet colours do not cycle; iBall wraps/clips (hidden) at the screen edges; C64 border
+effects and the '%' decoration on the end screens are left out.
+Return path note: the bonus program trashes main RAM, so flow_bonus saves the MOS IRQ1V in
+bonus_irq and flow_bonus_done puts it back in split_old_irq1v before split_stop.

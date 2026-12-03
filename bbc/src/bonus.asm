@@ -411,6 +411,7 @@ KEY_ESC   = &70
 \ The content moves down a row
 .bp_scroll_up
 {
+    JSR bp_erase_drawn
     LDA top : SEC : SBC #1 : AND #31 : STA top
     JSR bp_fill_top
     LDA top : CLC : ADC #(PANEL_ROW + 3) : AND #31 : JSR bp_panel_clear
@@ -422,6 +423,7 @@ KEY_ESC   = &70
 \ The content moves up a row
 .bp_scroll_down
 {
+    JSR bp_erase_drawn
     LDA top : CLC : ADC #1 : AND #31 : STA top
     JSR bp_fill_bottom
     LDA top : CLC : ADC #(PANEL_ROW - 1) : AND #31 : JSR bp_panel_clear
@@ -478,6 +480,7 @@ KEY_ESC   = &70
 .proceed
     LDA #4 : STA bul_timer
     LDA #&10 : STA decay
+    JSR bp_spawn
     LDX #8 : LDA joy : AND #15
 .f  CMP dirs,X : BEQ got
     DEX : BNE f
@@ -622,6 +625,8 @@ KEY_ESC   = &70
 \ state a new bonus phase starts with
 .bp_init2
 {
+    LDX #2 : LDA #0
+.bz2 STA bl_y,X : DEX : BPL bz2
     LDA #0 : STA bp_fin : STA timer : STA ib_fr : STA LIFEFLAG : STA snd_t
     LDA #1 : STA ib_bonus
     LDA #0
@@ -1129,13 +1134,137 @@ KEY_ESC   = &70
 .out RTS
 }
 
+
+\ ---------------------------------------------------------------
+\ Gilby's shots: three bullets (objects 5-7), fired the way he is pushed
+\ ---------------------------------------------------------------
+.bl_y  EQUB 0, 0, 0
+.bl_xl EQUB 0, 0, 0
+.bl_xh EQUB 0, 0, 0
+.bl_t  EQUB 0, 0, 0
+.bl_vx EQUB 0, 0, 0
+.bl_vy EQUB 0, 0, 0
+.bslot EQUB 0
+.tvx   EQUB 0
+.tvy   EQUB 0
+
+.bp_spawn
+{
+    LDX #2
+.f  LDA bl_y,X : BEQ got
+    DEX : BPL f
+    RTS
+.got
+    LDA gx_lo : STA bl_xl,X : LDA gx_hi : STA bl_xh,X
+    LDA #&70 : STA bl_y,X
+    LDA #&10 : STA bl_t,X
+    LDA #0 : STA bl_vy,X : STA bl_vx,X
+    LDA joy : AND #1 : BNE nd
+    LDA #&FD : STA bl_vy,X : BNE hz
+.nd LDA joy : AND #2 : BNE hz
+    LDA #3 : STA bl_vy,X
+.hz LDA joy : AND #4 : BNE nr
+    LDA #&FD : STA bl_vx,X : RTS
+.nr LDA joy : AND #8 : BNE out
+    LDA #3 : STA bl_vx,X
+.out RTS
+}
+
+\ BP_UpdateBulletSprites
+.bp_bullets
+{
+    LDX #2
+.lp
+    STX bslot
+    LDA bl_y,X : BNE live
+    LDA #0 : STA o_on + 5,X
+    JMP nx
+.live
+    \ the tile under it decides how it drifts
+    LDA bl_xh,X : LSR A : LDA bl_xl,X : ROR A
+    SEC : SBC #6 : LSR A : LSR A : TAY
+    LDA bl_y,X : SEC : SBC #&26 : LSR A : LSR A : LSR A
+    CLC : ADC top : AND #31 : TAX
+    LDA mirlo,X : STA mp : LDA mirhi,X : STA mp + 1
+    LDA (mp),Y : AND #&3F : TAY
+    LDX bslot
+    LDA bl_vx,X : STA tvx
+    LDA bl_vy,X : STA tvy
+    LDA bp_effects,Y : AND #15 : BEQ e1
+    CMP #15 : BNE e0
+    INC tvy : INC tvy : INC tvy : INC tvy
+.e0 DEC tvy : DEC tvy
+.e1 LDA bp_effects,Y : AND #&F0 : BEQ e2
+    CMP #&F0 : BEQ e3
+    INC tvx : INC tvx : INC tvx : INC tvx
+.e3 DEC tvx : DEC tvx
+.e2
+    LDA tvx : BPL px
+    LDA #&FF : BNE pw
+.px LDA #0
+.pw STA tmp
+    LDA bl_xl,X : CLC : ADC tvx : STA bl_xl,X
+    LDA bl_xh,X : ADC tmp : STA bl_xh,X
+    LDA bl_y,X : CLC : ADC tvy : STA bl_y,X
+    DEC bl_t,X : BNE show
+    LDA #0 : STA bl_y,X : STA bl_vx,X : STA bl_vy,X
+    STA o_on + 5,X
+    JMP nx
+.show
+    \ the picture: column x/4 - 6, line y - 34, if it is on the screen
+    LDA bl_xh,X : LSR A : LDA bl_xl,X : ROR A : LSR A
+    SEC : SBC #6 : BCC hide
+    CMP #75 : BCS hide
+    STA o_x + 5,X
+    LDA bl_y,X : SEC : SBC #34 : BCC hide
+    CMP #141 : BCS hide
+    STA o_y + 5,X
+    LDA #40 : STA o_img + 5,X
+    LDA #1 : STA o_on + 5,X
+    BNE nx
+.hide
+    LDA #0 : STA o_on + 5,X
+.nx
+    LDX bslot
+    DEX : BMI done
+    JMP lp
+.done RTS
+}
+
+\ sC5FF: a bullet that meets the iBall stuns it
+.bp_hitcheck
+{
+    LDX #2
+.lp
+    LDA bl_y,X : BEQ nx
+    SEC : SBC iby : BPL a1
+    EOR #&FF : CLC : ADC #1
+.a1 CMP #&10 : BPL nx
+    LDA bl_xh,X : LSR A : LDA bl_xl,X : ROR A : STA tmp
+    LDA ibx_hi : LSR A : LDA ibx_lo : ROR A
+    SEC : SBC tmp : BPL a2
+    EOR #&FF : CLC : ADC #1
+.a2 CMP #&10 : BPL nx
+    LDA #0 : STA bl_y,X : STA o_on + 5,X
+    LDA stunlen : STA ib_stun
+    LDA #4 : STA ib_blink
+    INC ib_bonus : BNE ok
+    DEC ib_bonus
+.ok STX bslot2
+    LDA #2 : JSR bp_sound
+    LDX bslot2
+.nx DEX : BPL lp
+    RTS
+.bslot2 EQUB 0
+}
+
 \ ---------------------------------------------------------------
 \ Sprites: 24 x 21 pictures, 6 bytes x 21 lines, drawn into the screen with
 \ their background saved. Objects: 0 Gilby, 1-4 the iBall. (The faces along
 \ the bottom are not sprites here: they are a panel copied into three
 \ ring rows each time the window moves.)
 \ ---------------------------------------------------------------
-NOBJ = 5
+NOBJ = 8
 SPR_LINES = 21
 SPR_BYTES = 6
 SPR_SIZE  = SPR_LINES * SPR_BYTES
@@ -1266,6 +1395,11 @@ GILBY_Y   = 78                  \ top line of Gilby in the window (sprite y $80 
 .nx DEX : BPL chk
     RTS
 .chg
+    JMP bp_erase_drawn
+}
+\ every drawn picture off again (the scroll rewrites rows under them, so it calls this too)
+.bp_erase_drawn
+{
     LDA top : PHA
     LDX #NOBJ - 1
 .lp
@@ -1387,7 +1521,6 @@ PANEL_ROW = 22                  \ window row of the first strip
 .bp_frame
 {
     INC &0BFC
-    JSR bp_erase_all
     LDA elapsed : STA nlog
 .lg
     JSR bp_scroll
@@ -1396,10 +1529,13 @@ PANEL_ROW = 22                  \ window row of the first strip
     JSR bp_auto
     JSR bp_collide
     JSR bp_timer
+    JSR bp_hitcheck
     JSR bp_enemy
+    JSR bp_bullets
     DEC nlog : BNE lg
     JSR bp_sound_tick
     JSR bp_place
+    JSR bp_erase_all
     JSR bp_draw_all
     LDX top
     LDA #12 : STA &FE00 : LDA crtc_hi,X : STA &FE01

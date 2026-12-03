@@ -107,6 +107,9 @@ def main():
         for i in range(4):
             d, m = sprite(mem, labels['startOfIBallSprites'] + i * 64, own)
             add(d, m, 8 + 24 - 24 + 0 if False else None) if own == 7 else add(d, m, mask_of[32 + i])
+    # 40: the bullet ($FC), white
+    d, m = sprite(mem2, 0xFC * 64 - 0x2800, 6)
+    add(d, m)
     s += eq('bp_imgdata', [b for im in images for b in im], 6)
     s += eq('bp_masks', [b for m in masks for b in m], 6)
     s += eq('bp_img_mask', mask_of)
