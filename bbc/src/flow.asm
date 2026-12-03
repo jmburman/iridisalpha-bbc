@@ -117,8 +117,8 @@
     LDA saved_ier : ORA #&80 : STA SYSVIA_IER
     LDA #0 : STA UVIA_ACR
     CLI
-    LDA #15 : LDX #0 : JSR OSBYTE   \ flush the keys pressed in the game
-    RTS
+    LDA #15 : JSR OSBYTE_FLUSH      \ flush the keys pressed in the game
+    JMP nmi_fix                     \ hs_data.asm: the disc's NMI code back
 }
 
 \ MODE 1 in main RAM, no cursor, colour 2 magenta (the C64's purple)

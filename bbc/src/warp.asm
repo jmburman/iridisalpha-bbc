@@ -45,9 +45,6 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     LDY #17 : JSR txt_white
     LDX #8 : LDY #29 : JSR txt_pos
     LDA warp_to : CLC : ADC #&31 : JSR txt_char
-    \ the game has used the NMI space (&0D00) for ship save areas: tell
-    \ the filing system it is no longer the owner, so it puts its code back
-    LDA #&8F : LDX #&0C : LDY #&FF : JSR OSBYTE
     \ run this planet's load commands
     LDX warp_to
     LDA warp_start,X : STA warp_i

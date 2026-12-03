@@ -33,6 +33,15 @@ OSRDCH = &FFE0
     EQUS "0000900GIJO"
     EQUS "0000800LAMA"
 
+\ The game uses the NMI space (&0D00) for ship save areas, so the filing
+\ system's code there is gone. Tell it first that someone else has the
+\ space (service call 11), then that it is free again (12): it puts its
+\ code back. Called by split_stop, so every stop of play does it before
+\ any disc access.
+.nmi_fix
+    LDA #&8F : LDX #&0B : LDY #&FF : JSR OSBYTE
+    LDA #&8F : LDX #&0C : LDY #&FF : JMP OSBYTE
+
 \ The title's SPACE key (titlex.asm): easy <-> hard, and the word shown at
 \ the end of the last line (C64 line 20, column 36)
 .title_diff
