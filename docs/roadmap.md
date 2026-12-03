@@ -14,3 +14,12 @@ Also wanted:
 - Still missing from the earlier list: bonus phase, pause modes, easy/hard select, Q quit.
 
 Enhancements go behind the E key (original/enhanced) so the default stays faithful.
+
+## Plan for planets 2-5 and warping
+
+Planet pictures already work: tools/make_planet.py N makes planetN.bin (6 KB, bank 7). The rest:
+
+A. Per-planet build. make_sprites.py and extract_waves.py take a planet number; each planet gets its own SPRITES/WAVES-data files from that planet's level roots (planetNLevelMData), so only the enemies that planet uses are in memory. *SRLOAD at warp swaps them.
+B. A debug start (cheat mode key or build option) that begins on planet N, so each planet can be tested alone in jsbeeb.
+C. The warp itself: warp gate hit sets the planet for warp (C64 lines 1937-1970), PerformPlanetWarp (2821-3020) with its sound and WriteInitialWarpStateToScreen, DrawLevelEntryAndWarpGilbyAnimation (4171). Disc loads happen behind a warp screen.
+D. Memory: bank 4 GAME is full, so any new C64 code goes in HAZEL or a per-planet overlay.
