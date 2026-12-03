@@ -6,7 +6,11 @@ SSD = build/iridis.ssd
 
 .PHONY: all clean
 
-all: $(SSD)
+all: $(SSD) build/iridis.dsd
+
+build/planet2.bin build/planet3.bin build/planet4.bin build/planet5.bin: tools/make_planet.py tools/c64mem.py c64/src/graphics/planet_surface.asm c64/src/graphics/planet_textures.asm
+	mkdir -p build
+	for n in 2 3 4 5; do $(PYTHON) -I tools/make_planet.py $$n build/planet$$n.bin; done
 
 build/planet1.bin: tools/make_planet.py tools/c64mem.py c64/src/graphics/planet_surface.asm c64/src/graphics/planet_textures.asm
 	mkdir -p build
@@ -42,6 +46,12 @@ build/sound_data.asm: tools/make_sound.py c64/src/iridisalpha.asm
 $(SSD): build/instr.asm bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt build/panel_data.asm build/sound_data.asm build/loading.bin build/title.bin build/title2.bin build/title_data.asm build/titlex_data.asm build/titleg_data.asm
 	mkdir -p build
 	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
+
+build/side2.ssd: bbc/src/disc2.asm build/planet2.bin build/planet3.bin build/planet4.bin build/planet5.bin
+	$(BEEBASM) -i bbc/src/disc2.asm -do $@ -opt 3 -title IRIDIS2 -v > build/listing2.txt
+
+build/iridis.dsd: $(SSD) build/side2.ssd tools/make_dsd.py
+	$(PYTHON) -I tools/make_dsd.py $(SSD) build/side2.ssd $@
 
 clean:
 	rm -rf build
