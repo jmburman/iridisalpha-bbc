@@ -255,10 +255,11 @@ gilbyCurrentState   = g_state
     LDA g_y : CMP #&50 : BCC no_gate    \ high up the panel is grey: no warp
     LDA levelEntrySequenceActive : ORA attractModeCountdown
     ORA gilbyHasJustDied : ORA levelRestartInProgress : BNE no_gate
-    LDX topPlanetPointerIndex : CPX warp_n : BNE go
-    LDA cheat : BEQ no_gate         \ (a cheat is on: the next planet, to try them)
+    LDA cheat : BEQ plain           \ (a cheat is on: always the next planet, to try them)
     LDX warp_n : INX : CPX #5 : BCC go
-    LDX #0
+    LDX #0 : BEQ go
+.plain
+    LDX topPlanetPointerIndex : CPX warp_n : BEQ no_gate
 .go
     LDA #0
     JMP flow_warp_to
