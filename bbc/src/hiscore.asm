@@ -167,12 +167,12 @@ nkeys = P% - keyascii
     DEX : BPL sh
 .put
     LDX hs_pos
-    LDA addr_lo,X : STA sc + 1 : STA bk + 1
-    LDA addr_hi,X : STA sc + 2 : STA bk + 2
+    LDA addr_lo,X : STA dst + 1 : STA bk + 1
+    LDA addr_hi,X : STA dst + 2 : STA bk + 2
     LDY #6
 .sc
     LDA txtFinalScoreValue + 2,Y
-    STA &FFFF,Y
+.dst STA &FFFF,Y
     DEY : BPL sc
     LDA bk + 1 : CLC : ADC #7 : STA bk + 1
     LDA bk + 2 : ADC #0 : STA bk + 2
