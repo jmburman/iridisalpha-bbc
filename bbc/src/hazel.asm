@@ -148,6 +148,7 @@ ENTROPY_PASSES = 32
 KEY_E = &DD                     \ INKEY -35
 .enhance_frame
 {
+    JSR snd_keys
     SEI
     LDA #3 : STA SYSVIA_ORB     \ keyboard auto-scan off
     LDA #&7F : STA SYSVIA_DDRA
@@ -173,6 +174,29 @@ KEY_E = &DD                     \ INKEY -35
     RTS
 }
 .enhanced EQUB 0
+
+\ M: music on/off, S: sound effects on/off (the same mutes as the title's)
+.snd_keys
+{
+    LDX #0 : LDA #(&9A EOR &FF) : JSR tog
+    INX : LDA #(&AE EOR &FF)
+.tog
+    SEI
+    PHA : LDA #3 : STA SYSVIA_ORB
+    LDA #&7F : STA SYSVIA_DDRA
+    PLA : STA SYSVIA_ORA_NH
+    LDA SYSVIA_ORA_NH
+    LDY #&0B : STY SYSVIA_ORB
+    CLI
+    ASL A : LDA #0 : ROL A              \ 1 if down
+    TAY
+    LDA sk_edge,X : EOR #&FF : STA sk_edge,X : TYA : AND sk_edge,X : PHA
+    TYA : STA sk_edge,X : PLA
+    BEQ no
+    LDA mutes,X : EOR #15 : STA mutes,X
+.no RTS
+}
+.sk_edge EQUB 0, 0
 .enh_down EQUB 0
 
 \ ---- The starfield (C64 lines 5526-5545, 6176-6210, 6345-6380).

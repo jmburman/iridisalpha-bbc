@@ -48,7 +48,7 @@ SND_ORA = &FE4F
     LDY sreg
     LDA soundEffectBuffer + 4,Y
     BPL tone
-    LDA att : STA noise_att
+    LDA att : ORA mutes + 1 : STA noise_att
     LDA soundEffectBuffer + 1,Y
     LDY #0                      \ NN: 0 for a high pitch, then 1, 2
     CMP #&60 : BCS rate
@@ -65,7 +65,7 @@ SND_ORA = &FE4F
     LDA per_lo,X : AND #15 : ORA chan : ORA #&80
     JSR sn_write
     LDA per_hi,X : JSR sn_write
-    LDA att : ORA chan : ORA #&90
+    LDA att : ORA mutes + 1 : ORA chan : ORA #&90   \ (mutes + 1: S key)
     JSR sn_write
     INX
     CPX #3
@@ -125,6 +125,9 @@ SND_ORA = &FE4F
 .last_hi EQUB 0, 0, 0
 .per_lo EQUB 15, 15, 15
 .per_hi EQUB 63, 63, 63
+
+\ 15 silences: music (M key), sound effects (S key); toggled in titlex.asm and hazel.asm
+.mutes EQUB 0, 0
 
 \ All quiet: every gate off, and the player on its idle record
 .sound_reset

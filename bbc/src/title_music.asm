@@ -90,7 +90,7 @@
     LDA title_per_hi,Y : PHA
     LDA tone : JSR sn_write
     PLA : JSR sn_write
-    LDA chan : ORA #&92 : JMP sn_write      \ a little below full volume
+    LDA chan : ORA #&92 : ORA mutes : JMP sn_write      \ a little below full volume
 .tone EQUB 0
 }
 
