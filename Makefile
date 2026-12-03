@@ -49,11 +49,15 @@ build/title.bin build/title2.bin build/title_data.asm: tools/make_title.py tools
 	mkdir -p build
 	$(PYTHON) -I tools/make_title.py build/title.bin build/title_data.asm
 
+build/bonus_data.asm: tools/make_bonus.py tools/make_planet.py tools/c64mem.py c64/src/bonusphase.asm c64/src/graphics/bonusphase_graphics.asm c64/src/graphics/bonusphase_sprites.asm
+	mkdir -p build
+	$(PYTHON) -I tools/make_bonus.py $@
+
 build/sound_data.asm: tools/make_sound.py c64/src/iridisalpha.asm
 	mkdir -p build
 	$(PYTHON) -I tools/make_sound.py c64/src/iridisalpha.asm $@
 
-$(SSD): build/warp_cmds.asm build/instr.asm bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt build/panel_data.asm build/sound_data.asm build/loading.bin build/title.bin build/title2.bin build/title_data.asm build/titlex_data.asm build/titleg_data.asm
+$(SSD): build/warp_cmds.asm build/instr.asm bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt build/panel_data.asm build/sound_data.asm build/loading.bin build/title.bin build/title2.bin build/title_data.asm build/titlex_data.asm build/titleg_data.asm build/bonus_data.asm
 	mkdir -p build
 	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
 
