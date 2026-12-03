@@ -140,6 +140,41 @@ ENTROPY_PASSES = 32
     EQUB &80, &AA, &82, &A8, &A2, &88, &A0, &8A
     EQUB &82, &82, &A2, &A0, &A0, &88, &A8, &A0
 
+\ ---- Original or enhanced: the E key switches. Enhancements are the
+\ BBC port's own changes to what the C64 does (a bug or a rough edge we
+\ would rather not copy); with enhanced = 0 the game is the C64's. So far:
+\   - the panel isn't greyed while Gilby is high (panel.asm)
+\ A yellow E in the panel shows enhanced mode.
+KEY_E = &DD                     \ INKEY -35
+.enhance_frame
+{
+    SEI
+    LDA #3 : STA SYSVIA_ORB     \ keyboard auto-scan off
+    LDA #&7F : STA SYSVIA_DDRA
+    LDA #(KEY_E EOR &FF) : STA SYSVIA_ORA_NH
+    LDA SYSVIA_ORA_NH
+    LDX #&0B : STX SYSVIA_ORB   \ auto-scan back on
+    CLI
+    ASL A : LDA #0 : ROL A      \ 1 if E is down (bit 7)
+    TAX
+    BEQ released
+    LDA enh_down : BNE shown    \ still held
+    LDA enhanced : EOR #1 : STA enhanced
+    JMP shown
+.released
+.shown
+    STX enh_down
+    LDA enhanced : BEQ off
+    LDA #&45 : STA PANEL_CH + 57
+    LDA #YELLOW : STA PANEL_COL + 57
+    RTS
+.off
+    LDA #&20 : STA PANEL_CH + 57
+    RTS
+}
+.enhanced EQUB 0
+.enh_down EQUB 0
+
 \ ---- The starfield (C64 lines 5526-5545, 6176-6210, 6345-6380).
 \ The C64 moves one sprite down the screen with its raster interrupts:
 \ every 6 lines it shows one star, a 2-line dash. Stars 0-6 are above

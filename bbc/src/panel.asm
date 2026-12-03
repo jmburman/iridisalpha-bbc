@@ -64,6 +64,7 @@ ASSERT game_start = &8340       \ tools/make_sprites.py boot line
 .playing
     JSR InitializePlanetEntropyStatus
     JSR UpdateDisplayedScoringRate
+    JSR enhance_frame           \ hazel.asm: E switches original / enhanced
     JSR UpdateScores
     LDA controlPanelColorDoesntNeedUpdating
     BEQ no_colour
@@ -382,9 +383,12 @@ INCLUDE "build/panel_data.asm"
 \ UpdateControlPanelColors
 \-------------------------------------------------------
 .UpdateControlPanelColors
+    \ (enhanced: the C64 greys the panel while Gilby is high; not here)
+    LDA enhanced : BNE panel_high
     LDA gilbyVerticalPositionUpperPlanet
     CMP #&50
     BMI b52A7
+.panel_high
     LDA #&01
     STA controlPanelColorDoesntNeedUpdating
 .b5290

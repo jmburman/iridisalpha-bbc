@@ -10,6 +10,9 @@ OSCLI = &FFF7
     LDA #0 : STA attractModeSelected
     JSR sound_reset
     JSR text_mode
+    LDX #LO(load_tx) : LDY #HI(load_tx)         \ the moving parts (titlex.asm)
+    JSR OSCLI
+    JSR tx_init                 \ and its pictures
     JSR title_letters
     LDX #LO(load_title) : LDY #HI(load_title)
     JSR OSCLI
@@ -21,8 +24,10 @@ OSCLI = &FFF7
     LDA #&0F : JSR OSBYTE_FLUSH
 .loop
     JSR title_frame
+    JSR tx_frame                \ titlex.asm: stars and caterpillar
     JSR PlayTitleScreenMusic
     JSR title_colours
+    JSR tx_erase
     \ RETURN starts a game (the C64's fire button)
     LDA #&81 : LDX #&B6 : LDY #&FF : JSR OSBYTE
     CPX #&FF : BEQ play
@@ -39,6 +44,8 @@ OSCLI = &FFF7
     JMP flow_new_game
 .load_title
     EQUS "LOAD TITLE2 3000", 13
+.load_tx
+    EQUS "LOAD TITLEX 400", 13
 }
 
 \ OSBYTE 15 (A), X = 0: flush the input buffers
@@ -73,7 +80,7 @@ TITLE_SPLIT = 7964
     LDA #ULA_MODE1 : STA ULA_CTRL
     LDX #15
 .p1
-    LDA pal_sets + PAL_PANEL1,X : STA ULA_PAL
+    LDA tx_pal1,X : STA ULA_PAL
     DEX : BPL p1
     CLI
     RTS
@@ -104,14 +111,7 @@ TITLE_SPLIT = 7964
 .title_done RTS
 .interval EQUB 4
 .phase EQUB 0
-\ titleScreenColorsArray as BBC colours: red, orange (red), yellow, green,
-\ light blue, purple, blue, grey 1 (white), then back
-.title_rainbow
-    EQUB 1, 1, 3, 2, 6, 5, 4, 7, 7, 4, 5, 6, 2, 3, 1, 1
-\ ULA palette for MODE 2: (logical << 4) OR (physical EOR 7)
-.title_pal2
-    EQUB &07, &16, &24, &35, &41, &52, &63, &77
-    EQUB &87, &97, &A7, &B7, &C7, &D7, &E0, &F7
+\ (title_rainbow and title_pal2 are in titlex.asm, to save room here)
 
 \ ---------------------------------------------------------------
 \ Attract mode: a game on planet 1 with both planets awake, played by

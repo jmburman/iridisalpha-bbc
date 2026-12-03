@@ -98,3 +98,9 @@ the game catches up on the next frame, so its speed stays the C64's.
 ### Step 13c: the debris in the sky
 
 Once the lower planet woke, ships entering from below the play area (lines past the bottom sky) drew into the spare page at &0900, and their width spilled over &0A00-&0B90, where five of the ships' save blocks lived. A corrupted block restored junk bytes on the next erase, which showed up as flashing multicoloured dashes. The five blocks now sit at the end of HAZEL (HAZEL_GEN in objects.asm), and the spare page has nothing else in it.
+
+### Step 14: original or enhanced, a new loading screen, a livelier title
+
+- E toggles original and enhanced during play (a yellow E in the panel shows enhanced). Enhancements are our changes to what the C64 does; original is the C64. So far one: the panel isn't greyed while Gilby is high. `enhanced` is in hazel.asm, which also reads the key.
+- The loading screen is assets/loading.png (the C64 title picture) converted to MODE 2 by tools/make_loading.py (file LOADING). !BOOT shows it with MODE 2 now.
+- Title screen: four credit lines below the text; a starfield (the C64's stars below the stripes, drawn into empty bytes only); a caterpillar of five hopping Gilbies (C64 jumping Gilby positions, small 16 x 12 pixel versions). The code is TITLEX at &0400 (the title loads it each time, as the game uses that space for ship save blocks), its pictures TITLEG at &0F00 (bank 4 had no room). The caterpillar is drawn right after the mode split and erased once the beam has passed (T2 high byte &E5, 15ms after the vsync), so it doesn't tear. The bottom palette (logical 1 cycles through the rainbow) is written entry by entry, logical 0's first, so the first line after the split stays black.

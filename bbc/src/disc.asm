@@ -13,7 +13,8 @@ INCLUDE "bbc/src/waves.asm"
 CLEAR &8000, &9800
 INCLUDE "bbc/src/panel.asm"
 INCLUDE "bbc/src/hazel.asm"
+INCLUDE "bbc/src/titlex.asm"
 PUTFILE "build/planet1.bin", "PLANET1", &8000
-PUTFILE "build/title.bin", "TITLE", &3000
+PUTFILE "build/loading.bin", "LOADING", &3000
 PUTFILE "build/title2.bin", "TITLE2", &3000
 PUTTEXT "build/boot.txt", "!BOOT", 0

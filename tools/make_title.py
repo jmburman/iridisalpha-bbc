@@ -22,7 +22,8 @@ import c64mem
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SRC = os.path.join(ROOT, 'c64', 'src')
 GFX = os.path.join(SRC, 'graphics')
-ROWS = 24                       # MODE 1 rows saved (the rest is blank)
+ROWS = 24                       # MODE 1 rows saved in TITLE (the rest is blank)
+ROWS2 = 32                      # and in TITLE2, which has the credits below
 ROW_OFFSET = 3
 
 LINES = [
@@ -31,6 +32,13 @@ LINES = [
     "Z/X LEFT/RIGHT  : OR , UP  / DOWN       ",
     "RETURN FIRE...CREATED BY JEFF MINTER    ",
     "LAST GILBY HIT 0000000;                 ",
+]
+
+CREDITS = [
+    "BBC MASTER 128 PORT BY A SUPER         ",
+    "INTELLIGENCE KNOWN AS CLAUDE, WITH MINOR",
+    "GUIDANCE FROM A MERE MORTAL CALLED     ",
+    "JOOLS THE OBSCURE!                     ",
 ]
 
 def main():
@@ -51,6 +59,11 @@ def main():
         assert len(text) == 40, (len(text), text)
         for col, ch in enumerate(text):
             glyph(ord(ch), col, 11 + 2 * i + 1, 3)
+    for i, text in enumerate(CREDITS):
+        text = text.ljust(40)
+        assert len(text) == 40, text
+        for col, ch in enumerate(text):
+            glyph(ord(ch), col, 22 + 2 * i, 3)
     def sprite(ptr, sx, sy, multi, expand, colours):
         base = ptr * 64 - 0x2000
         for line in range(21):
@@ -134,8 +147,8 @@ def main():
         for x in range(320):
             if px[y][x] == 3:
                 p1[y][x] = 3
-    data2 = bytearray(ROWS * 640)
-    for row in range(ROWS):
+    data2 = bytearray(ROWS2 * 640)
+    for row in range(ROWS2):
         for col in range(80):
             for y in range(8):
                 b = 0
