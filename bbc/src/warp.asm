@@ -100,7 +100,7 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 \ surfaceColorsForPlanets, C64 lines 8167-8171)
 .planet_pal1 EQUB &16, &10, &14, &13, &15
 .planet_pal2 EQUB &23, &27, &20, &24, &27
-.planet_pal3 EQUB &35, &36, &32, &30, &32
+.planet_pal3 EQUB &35, &36, &32, &32, &32
 .warp_new EQUB 0
 .warp_to EQUB 0
 .warp_n EQUB 0
