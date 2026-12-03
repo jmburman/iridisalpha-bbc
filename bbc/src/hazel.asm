@@ -229,7 +229,9 @@ KEY_E = &DD                     \ INKEY -35
 .e  LDA cheat : AND #2 : BEQ n
     LDA #&80 : STA updateEnergyStorageInterval
 .n  LDA cheat : BEQ done
-    LDX #5 : LDA #(&AA EOR &FF) : JSR kedge : BEQ done
+    LDX #4 : LDA #(&DE EOR &FF) : JSR kedge : BEQ nn
+    JMP flow_warp               \ W: the next planet (warp.asm)
+.nn LDX #5 : LDA #(&AA EOR &FF) : JSR kedge : BEQ done
     LDX oldTopPlanetIndex
     LDA #1 : STA enemiesKilledTopPlanetsSinceLastUpdate,X
     JMP UpdateTopPlanetProgressData
@@ -512,6 +514,7 @@ PRINT "HAZEL free:", WAVEDATA_ORG - hazel_end, "bytes"
 ORG WAVEDATA_ORG
 INCLUDE "bbc/src/wavedata_1.asm"
 ASSERT wd_end - WAVEDATA_ORG <= WAVEDATA_SIZE
+SAVE "WAVE1", WAVEDATA_ORG, wd_end
 
 CLEAR &0E00, HAZEL_LOAD + HAZEL_END - HAZEL_ORG
 COPYBLOCK hazel_start, wd_end, HAZEL_LOAD

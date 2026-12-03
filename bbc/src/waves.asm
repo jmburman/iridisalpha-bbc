@@ -55,6 +55,9 @@ gilbyCurrentState   = g_state
 \ Set up the tables for a new game on planet 1 level 1
 .waves_init
 {
+    LDA warp_n : BEQ planet1
+    JMP flow_warp_new           \ another planet is loaded: planet 1 first
+.planet1
     \ As the C64 starts a game (DetectGameOrAttractMode, EnterMainControlLoop):
     \ planet 1 above and below, level 1, the lower planet dormant
     JSR InitializePlanetProgressArrays
@@ -2960,5 +2963,6 @@ INCLUDE "bbc/src/sound.asm"
 .vdu_init_end
 
 
+INCLUDE "bbc/src/warp.asm"
 .waves_end
 SAVE "WAVES", waves_start, waves_end
