@@ -49,6 +49,7 @@ build/title.bin build/title2.bin build/title_data.asm: tools/make_title.py tools
 	mkdir -p build
 	$(PYTHON) -I tools/make_title.py build/title.bin build/title_data.asm
 
+build/bonus_const.asm: build/bonus_data.asm
 build/bonus_data.asm: tools/make_bonus.py tools/make_planet.py tools/c64mem.py c64/src/bonusphase.asm c64/src/graphics/bonusphase_graphics.asm c64/src/graphics/bonusphase_sprites.asm
 	mkdir -p build
 	$(PYTHON) -I tools/make_bonus.py $@

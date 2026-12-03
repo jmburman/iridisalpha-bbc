@@ -38,9 +38,10 @@ def eq(name, vals, per=16):
         s += '    EQUB ' + ', '.join(str(v) for v in vals[i:i + per]) + '\n'
     return s
 
-def sprite(mem, addr, rows=21):
+def sprite(mem, addr, own, rows=21):
     """C64 multicolour sprite -> (data, mask) 6 bytes wide, MODE 2 colours:
-    01 -> 4, 10 -> 5, 11 -> 6, 00 transparent (mask)"""
+    01 -> 4 (red), 10 -> own, 11 -> 6 (white), 00 transparent (mask)"""
+    colmap = {1: 4, 2: own, 3: 6}
     data, inv = [], []
     for r in range(rows):
         px = []
@@ -48,7 +49,7 @@ def sprite(mem, addr, rows=21):
             px += [(b >> (6 - 2 * i)) & 3 for i in range(4)]
         for i in range(0, 12, 2):
             a, b = px[i], px[i + 1]
-            col = lambda v: 0 if v == 0 else v + 3
+            col = lambda v: colmap.get(v, 0)
             d = mode2_byte(col(a), col(b))
             m = mode2_byte(15 if a else 0, 15 if b else 0)
             data.append(d)
@@ -81,14 +82,37 @@ def main():
     sh3 = table(lines, 'bpCharacterColorArray')[:8]
     s += eq('bp_col1', sh) + eq('bp_col2', sh2) + eq('bp_col3', sh3)
     s += eq('bp_effects', table(lines, 'fBA49'))
-    # Gilby (UGLY_GILBY 1-8): sprite data blocks of 64 bytes at fE200 (5) and fE300 (3)
-    gd, gm = [], []
+    mem2, _ = c64mem.load([os.path.join(ROOT, 'graphics', 'sprites.asm')])
+    images, masks, mask_of = [], [], []
+    def add(data, inv, mask_index=None):
+        if mask_index is None:
+            masks.append(inv)
+            mask_index = len(masks) - 1
+        images.append(data)
+        mask_of.append(mask_index)
+        return mask_index
+    # 0-7: Gilby (UGLY_GILBY 1-8), own colour logical 5
     for i in range(8):
-        base = labels['fE200'] + i * 64
-        d, m = sprite(mem, base)
-        gd += d
-        gm += m
-    s += eq('bp_gilby', gd, 6) + eq('bp_gilby_mask', gm, 6)
+        d, m = sprite(mem, labels['fE200'] + i * 64, 5)
+        add(d, m)
+    # 8-31: the three licker ship faces x the eight own colours (logical 8-15)
+    for shape, ptr in enumerate((0xF6, 0xF7, 0xF8)):
+        base = ptr * 64 - 0x2800
+        mi = None
+        for k in range(8):
+            d, m = sprite(mem2, base, 8 + k)
+            mi = add(d, m, mi if k else None)
+    # 32-35: the iBall in black (logical 7), 36-39 in blue (logical 14)
+    for own in (7, 14):
+        for i in range(4):
+            d, m = sprite(mem, labels['startOfIBallSprites'] + i * 64, own)
+            add(d, m, 8 + 24 - 24 + 0 if False else None) if own == 7 else add(d, m, mask_of[32 + i])
+    s += eq('bp_imgdata', [b for im in images for b in im], 6)
+    s += eq('bp_masks', [b for m in masks for b in m], 6)
+    s += eq('bp_img_mask', mask_of)
+    open(out.replace('_data', '_const'), 'w').write('BP_NIMG = %d\nBP_NMASK = %d\n' % (len(images), len(masks)))
+    face_cols = table(lines, 'fBCBE')[:8]
+    s += eq('bp_face_cols', face_cols)
     open(out, 'w').write(s)
     print('segments', len(seg), 'rowdefs rows', len(rd) // 20, 'cells', len(c1), len(c2))
 

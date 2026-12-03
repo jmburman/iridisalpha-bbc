@@ -12,6 +12,7 @@
 \ address plus one new row and one blanked row. Sprites are drawn into the
 \ screen with their background saved, and erased before the next scroll.
 
+INCLUDE "build/bonus_const.asm"
 CLEAR &8000, &C000
 ORG &8000
 GUARD &C000
@@ -32,7 +33,6 @@ sv     = &7D            \ 2: saved background
 zsave  = &0B00          \ the zero page &70-&8F is kept here
 mirror = &0400          \ 32 rows x 40 chars (&0400-&08FF): what the C64 keeps in screen RAM
 mapdef = &0C00          \ the map definition, 256 bytes (bonusPhaseMapDefinition)
-savebuf = &0B20         \ Gilby's background (126 bytes)
 SCRN   = &3000
 PHASECOUNT = &0BFE      \ bonusPhaseCounter: survives from one bonus phase to the next
 
@@ -42,9 +42,6 @@ KEY_LEFT  = &61         \ Z
 KEY_RIGHT = &42         \ X
 KEY_ESC   = &70
 
-GILBY_LINES = 21
-GILBY_BYTES = 6
-GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C64)
 
 .bonus_start
     LDX #&1F
@@ -134,10 +131,17 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
     JSR bp_init
     JSR bp_palette
     JSR bp_gen_map
+    JSR bp_render_panel
+    JSR bp_panel_put
+    JSR bp_ev_on
 .frame
-    LDA #19 : JSR OSBYTE_VSYNC
+.w  LDA VSYNCS : CMP lastv : BEQ w
+    SEC : SBC lastv : CMP #4 : BCC ok : LDA #4
+.ok STA elapsed
+    LDA VSYNCS : STA lastv
     JSR bp_frame
     LDA #KEY_ESC : JSR key_down : BEQ frame
+    JSR bp_ev_off
     RTS
 }
 .vdu_play
@@ -166,6 +170,12 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
     LDA pal_c64,X : TAY : LDA bbc_col,Y : EOR #7
     ORA tmp : STA &FE21
     INX : CPX #8 : BNE lp
+    LDX #0
+.fc
+    LDA bp_face_cols,X : TAY : LDA bbc_col,Y : EOR #7
+    STA tmp
+    TXA : CLC : ADC #8 : ASL A : ASL A : ASL A : ASL A : ORA tmp : STA &FE21
+    INX : CPX #8 : BNE fc
     LDA cur_src : AND #7 : TAX
     JMP bp_set_scheme
 .pal_log EQUB &00, &10, &20, &30, &40, &50, &60, &70
@@ -204,9 +214,6 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 .cur_src     EQUB 0            \ currentOffsetToSourceArray
 .collisions  EQUB 7            \ bpAllowedCollisionsLeft
 .joy         EQUB 0            \ bit 0 up, 1 down, 2 left, 3 right (active low, as the C64's)
-.drawn       EQUB 0            \ Gilby is on the screen
-.d_x         EQUB 0            \ where it was drawn (byte column)
-.d_top       EQUB 0            \ the window's top row then
 .sp_xoff     EQUB 0, 0
 .bot         EQUB 0
 .li          EQUB 0
@@ -221,7 +228,7 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 .notfirst
     INC PHASECOUNT
     LDA #&A0 : STA gx_lo
-    LDA #0 : STA gx_hi : STA mvx : STA acc : STA sl : STA off_down : STA top : STA drawn
+    LDA #0 : STA gx_hi : STA mvx : STA acc : STA sl : STA off_down : STA top
     LDA #1 : STA speed
     LDA #&0A : STA off_up
     LDA #&B0 : STA grace
@@ -393,6 +400,8 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 {
     LDA top : SEC : SBC #1 : AND #31 : STA top
     JSR bp_fill_top
+    LDA top : CLC : ADC #(PANEL_ROW + 3) : AND #31 : JSR bp_panel_clear
+    JSR bp_panel_put
     LDA top : CLC : ADC #19 : AND #31 : TAX
     JMP bp_blank_row
 }
@@ -402,6 +411,8 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 {
     LDA top : CLC : ADC #1 : AND #31 : STA top
     JSR bp_fill_bottom
+    LDA top : CLC : ADC #(PANEL_ROW - 1) : AND #31 : JSR bp_panel_clear
+    JSR bp_panel_put
     LDA top : SEC : SBC #1 : AND #31 : TAX
     JMP bp_blank_row
 }
@@ -594,8 +605,36 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 }
 
 \ ---------------------------------------------------------------
-\ Sprites
+\ Sprites: 24 x 21 pictures, 6 bytes x 21 lines, drawn into the screen with
+\ their background saved. Objects: 0 Gilby, 1-4 the iBall. (The faces along
+\ the bottom are not sprites here: they are a panel copied into three
+\ ring rows each time the window moves.)
 \ ---------------------------------------------------------------
+NOBJ = 5
+SPR_LINES = 21
+SPR_BYTES = 6
+SPR_SIZE  = SPR_LINES * SPR_BYTES
+SAVEBASE  = &0E00               \ NOBJ x 126 bytes of saved background
+GILBY_Y   = 78                  \ top line of Gilby in the window (sprite y $80 on the C64)
+
+.o_on    SKIP NOBJ              \ 1: shown
+.o_x     SKIP NOBJ              \ byte column
+.o_y     SKIP NOBJ              \ window line of the top
+.o_img   SKIP NOBJ              \ picture
+.s_on    SKIP NOBJ              \ drawn now
+.s_x     SKIP NOBJ
+.s_y     SKIP NOBJ
+.s_img   SKIP NOBJ
+.s_top   SKIP NOBJ              \ the window's top row when drawn
+.ob      EQUB 0
+
+.sv_lo FOR o, 0, NOBJ - 1 : EQUB LO(SAVEBASE + o * SPR_SIZE) : NEXT
+.sv_hi FOR o, 0, NOBJ - 1 : EQUB HI(SAVEBASE + o * SPR_SIZE) : NEXT
+.img_dlo FOR k, 0, BP_NIMG - 1 : EQUB LO(bp_imgdata + k * SPR_SIZE) : NEXT
+.img_dhi FOR k, 0, BP_NIMG - 1 : EQUB HI(bp_imgdata + k * SPR_SIZE) : NEXT
+.msk_lo FOR k, 0, BP_NMASK - 1 : EQUB LO(bp_masks + k * SPR_SIZE) : NEXT
+.msk_hi FOR k, 0, BP_NMASK - 1 : EQUB HI(bp_masks + k * SPR_SIZE) : NEXT
+
 \ A = window line: dst = the address of the sprite's first byte column on it
 .bp_line_addr
 {
@@ -624,25 +663,24 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
     RTS
 }
 
-.gframe_lo FOR f, 0, 7 : EQUB LO(f * GILBY_LINES * GILBY_BYTES) : NEXT
-.gframe_hi FOR f, 0, 7 : EQUB HI(f * GILBY_LINES * GILBY_BYTES) : NEXT
-
-\ Draw Gilby, keeping what is under him
-.bp_draw_gilby
+\ X = object: draw it, keeping what is under it
+.bp_draw_obj
 {
-    JSR bp_gilby_col : STA d_x : JSR bp_set_xoff
-    LDA top : STA d_top
-    LDX g_frame
-    LDA gframe_lo,X : CLC : ADC #LO(bp_gilby) : STA gd
-    LDA gframe_hi,X : ADC #HI(bp_gilby) : STA gd + 1
-    LDA gframe_lo,X : CLC : ADC #LO(bp_gilby_mask) : STA gm
-    LDA gframe_hi,X : ADC #HI(bp_gilby_mask) : STA gm + 1
-    LDA #LO(savebuf) : STA sv : LDA #HI(savebuf) : STA sv + 1
+    STX ob
+    LDA o_x,X : STA s_x,X : JSR bp_set_xoff
+    LDX ob
+    LDA top : STA s_top,X
+    LDA o_y,X : STA s_y,X
+    LDA o_img,X : STA s_img,X : TAY
+    LDA img_dlo,Y : STA gd : LDA img_dhi,Y : STA gd + 1
+    LDA bp_img_mask,Y : TAY
+    LDA msk_lo,Y : STA gm : LDA msk_hi,Y : STA gm + 1
+    LDA sv_lo,X : STA sv : LDA sv_hi,X : STA sv + 1
+    LDA #1 : STA s_on,X
     LDY #0 : LDA #0 : STA li
 .line
-    TYA : PHA
-    LDA li : CLC : ADC #GILBY_Y : JSR bp_line_addr
-    PLA : TAY
+    LDX ob
+    LDA li : CLC : ADC o_y,X : JSR bp_line_addr
     LDA dst : STA rd + 1 : STA wr + 1
     LDA dst + 1 : STA rd + 2 : STA wr + 2
     LDX #0
@@ -654,26 +692,23 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 .wr STA &FFFF,X
     INY
     TXA : CLC : ADC #8 : TAX
-    CPX #(GILBY_BYTES * 8) : BNE bl
-    INC li : LDA li : CMP #GILBY_LINES : BNE line
-    LDA #1 : STA drawn
+    CPX #(SPR_BYTES * 8) : BNE bl
+    INC li : LDA li : CMP #SPR_LINES : BNE line
     RTS
 }
 
-\ Put back what Gilby covered (the window has not moved since)
-.bp_erase_gilby
+\ X = object: put back what it covered (the window has not moved since)
+.bp_erase_obj
 {
-    LDA drawn : BNE go
-    RTS
-.go
-    LDA #0 : STA drawn
-    LDA d_x : JSR bp_set_xoff
-    LDA #LO(savebuf) : STA sv : LDA #HI(savebuf) : STA sv + 1
+    STX ob
+    LDA #0 : STA s_on,X
+    LDA s_x,X : JSR bp_set_xoff
+    LDX ob
+    LDA sv_lo,X : STA sv : LDA sv_hi,X : STA sv + 1
     LDY #0 : LDA #0 : STA li
 .line
-    TYA : PHA
-    LDA li : CLC : ADC #GILBY_Y : JSR bp_line_addr
-    PLA : TAY
+    LDX ob
+    LDA li : CLC : ADC s_y,X : JSR bp_line_addr
     LDA dst : STA wr + 1
     LDA dst + 1 : STA wr + 2
     LDX #0
@@ -682,8 +717,134 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 .wr STA &FFFF,X
     INY
     TXA : CLC : ADC #8 : TAX
-    CPX #(GILBY_BYTES * 8) : BNE bl
-    INC li : LDA li : CMP #GILBY_LINES : BNE line
+    CPX #(SPR_BYTES * 8) : BNE bl
+    INC li : LDA li : CMP #SPR_LINES : BNE line
+    RTS
+}
+
+\ bp_line_addr works from `top`, and the erase must use the window the
+\ sprite was drawn in
+.bp_erase_all
+{
+    LDA top : PHA
+    LDX #NOBJ - 1
+.lp
+    LDA s_on,X : BEQ nx
+    LDA o_on,X : BEQ er
+    LDA o_x,X : CMP s_x,X : BNE er
+    LDA o_y,X : CMP s_y,X : BNE er
+    LDA o_img,X : CMP s_img,X : BNE er
+    LDA top : CMP s_top,X : BEQ nx
+.er
+    LDA s_top,X : STA top
+    STX ob2 : JSR bp_erase_obj : LDX ob2
+.nx
+    DEX : BPL lp
+    PLA : STA top
+    RTS
+.ob2 EQUB 0
+}
+
+.bp_draw_all
+{
+    LDX #0
+.lp
+    LDA o_on,X : BEQ nx
+    LDA s_on,X : BNE nx
+    STX ob2 : JSR bp_draw_obj : LDX ob2
+.nx
+    INX : CPX #NOBJ : BNE lp
+    RTS
+.ob2 EQUB 0
+}
+
+\ Gilby takes his place for this frame
+.bp_place
+{
+    JSR bp_gilby_col : STA o_x
+    LDA #GILBY_Y : STA o_y
+    LDA g_frame : STA o_img
+    LDA #1 : STA o_on
+    RTS
+}
+
+\ ---------------------------------------------------------------
+\ The faces (collisions left): rendered once into PANEL, 3 rows of 384
+\ bytes, then copied under the playfield whenever the window moves
+\ ---------------------------------------------------------------
+PANEL = &1900
+PANEL_COL = 14                  \ byte column of the first face
+PANEL_ROW = 22                  \ window row of the first strip
+
+.face_shape EQUB 0, 0, 0, 0, 0, 0, 0, 0
+
+.bp_render_panel
+{
+    LDA #LO(PANEL) : STA dst : LDA #HI(PANEL) : STA dst + 1
+    LDX #4 : LDY #0 : TYA
+.z  STA (dst),Y : INY : BNE z
+    INC dst + 1 : DEX : BNE z
+    LDX #0
+.face
+    STX tmp2
+    LDA face_shape,X : ASL A : ASL A : ASL A : CLC : ADC #8 : CLC : ADC tmp2 : TAY
+    LDA img_dlo,Y : STA gd : LDA img_dhi,Y : STA gd + 1
+    LDX tmp2
+    LDA face_off_lo,X : STA src : LDA face_off_hi,X : STA src + 1
+    LDA #0 : STA li
+.line
+    \ dst = PANEL + (li >> 3) * 384 + k * 48 + (li & 7)    (a face's byte columns are 8 apart)
+    LDA li : LSR A : LSR A : LSR A : TAY
+    LDA strip_lo,Y : CLC : ADC src : STA dst
+    LDA strip_hi,Y : ADC src + 1 : STA dst + 1
+    LDA li : AND #7 : CLC : ADC dst : STA dst : BCC nc1 : INC dst + 1
+.nc1
+    LDA li : ASL A : STA tmp : ASL A : CLC : ADC tmp : TAY      \ li * 6
+    LDA #6 : STA tmp
+.byte
+    LDA (gd),Y : LDX #0 : STA (dst,X)
+    INY
+    LDA dst : CLC : ADC #8 : STA dst : BCC nc2 : INC dst + 1
+.nc2
+    DEC tmp : BNE byte
+    INC li : LDA li : CMP #SPR_LINES : BNE line
+    LDX tmp2 : INX : CPX #8 : BEQ facedone : JMP face
+.facedone
+    RTS
+}
+.face_off_lo FOR f, 0, 7 : EQUB LO(f * 48) : NEXT
+.face_off_hi FOR f, 0, 7 : EQUB HI(f * 48) : NEXT
+.strip_lo EQUB LO(PANEL), LO(PANEL + 384), LO(PANEL + 768)
+.strip_hi EQUB HI(PANEL), HI(PANEL + 384), HI(PANEL + 768)
+
+\ strip k -> the screen: ring row (top + PANEL_ROW + k)
+.bp_panel_put
+{
+    LDA #0 : STA cnt
+.k
+    LDA top : CLC : ADC #PANEL_ROW : CLC : ADC cnt : AND #31 : TAX
+    LDA rowlo,X : CLC : ADC #(PANEL_COL * 8) : STA dst
+    LDA rowhi,X : ADC #0 : STA dst + 1
+    LDX cnt
+    LDA strip_lo,X : STA src : LDA strip_hi,X : STA src + 1
+    LDY #0
+.a  LDA (src),Y : STA (dst),Y : INY : BNE a
+    INC src + 1 : INC dst + 1
+.b  LDA (src),Y : STA (dst),Y : INY : CPY #128 : BNE b
+    INC cnt : LDA cnt : CMP #3 : BNE k
+    RTS
+}
+
+\ A = ring row: black the strip area of it
+.bp_panel_clear
+{
+    TAX
+    LDA rowlo,X : CLC : ADC #(PANEL_COL * 8) : STA dst
+    LDA rowhi,X : ADC #0 : STA dst + 1
+    LDA #0 : TAY
+.a  STA (dst),Y : INY : BNE a
+    INC dst + 1
+.b  STA (dst),Y : INY : CPY #128 : BNE b
     RTS
 }
 
@@ -692,18 +853,58 @@ GILBY_Y   = 78          \ top line of Gilby in the window (sprite y $80 on the C
 \ ---------------------------------------------------------------
 .bp_frame
 {
-    JSR bp_erase_gilby
+    INC &0BFC
+    JSR bp_erase_all
+    LDA elapsed : STA nlog
+.lg
     JSR bp_scroll
     JSR bp_input
     JSR bp_move
     JSR bp_auto
     JSR bp_collide
-    JSR bp_draw_gilby
+    DEC nlog : BNE lg
+    JSR bp_place
+    JSR bp_draw_all
     LDX top
     LDA #12 : STA &FE00 : LDA crtc_hi,X : STA &FE01
     LDA #13 : STA &FE00 : LDA crtc_lo,X : STA &FE01
     RTS
+.nlog EQUB 0
 }
+.elapsed EQUB 1
+.lastv   EQUB 0
+
+\ vsync events count frames in &0BFB (the game logic runs once per frame
+\ that has gone by, however long drawing took)
+VSYNCS = &0BFB
+.ev_code
+    CMP #4 : BNE evr : INC VSYNCS
+.evr RTS
+.ev_end
+.old_evntv EQUW 0
+.bp_ev_on
+{
+    LDX #ev_end - ev_code - 1
+.cp LDA ev_code,X : STA &0BA0,X
+    DEX : BPL cp
+    SEI
+    LDA &220 : STA old_evntv : LDA &221 : STA old_evntv + 1
+    LDA #&A0 : STA &220 : LDA #&0B : STA &221
+    CLI
+    LDA #14 : LDX #4 : JSR OSBYTE_X
+    LDA VSYNCS : STA lastv
+    RTS
+}
+.bp_ev_off
+{
+    LDA #13 : LDX #4 : JSR OSBYTE_X
+    SEI
+    LDA old_evntv : STA &220 : LDA old_evntv + 1 : STA &221
+    CLI
+    RTS
+}
+.OSBYTE_X
+    LDY #0 : JMP OSBYTE
 
 }
 
