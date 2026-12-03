@@ -1,6 +1,6 @@
 # Steps 5 to 9: from slice to a playable game
 
-Status 2026-12-03. Disc: `iridis-step13b.ssd` (branch `claude/project-thread-svw3ps`).
+Status 2026-12-03. Disc: `iridis-step13c.ssd` (branch `claude/project-thread-svw3ps`).
 
 The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
 its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
@@ -94,3 +94,7 @@ pre-expanded font gone) and by working out panel cell addresses instead of tabli
 `tools/profile.mjs` now presses RETURN at the title screen to start a game, and takes `SNDLOG=1` to print the sound
 chip's state each frame. With the scripted run, the average frame is 12.7ms and 23 frames in 1,250 go over 20ms;
 the game catches up on the next frame, so its speed stays the C64's.
+
+### Step 13c: the debris in the sky
+
+Once the lower planet woke, ships entering from below the play area (lines past the bottom sky) drew into the spare page at &0900, and their width spilled over &0A00-&0B90, where five of the ships' save blocks lived. A corrupted block restored junk bytes on the next erase, which showed up as flashing multicoloured dashes. The five blocks now sit at the end of HAZEL (HAZEL_GEN in objects.asm), and the spare page has nothing else in it.

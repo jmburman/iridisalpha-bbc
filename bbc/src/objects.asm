@@ -198,13 +198,17 @@ gown = &AF                      \ bit 7 set: the image has no own-colour pixels
     RTS
 }
 
-\ The ships' save blocks (GEN_BLOCK bytes): free low memory once loaded
+\ The ships' save blocks (GEN_BLOCK bytes): free low memory once loaded,
+\ and the end of HAZEL (paged in all through play). Not &0900-&0BFF: a
+\ ship below or between the bands draws into the spare page SPARE
+\ (line_tables.asm), which its width spills over, up to about &0B90.
+HAZEL_GEN = &D900 - 5 * GEN_BLOCK
 MACRO GBLOCKS f
     FOR b, 0, 23
         IF b < 11
             a = &0400 + b * GEN_BLOCK
         ELIF b < 16
-            a = &0A00 + (b - 11) * GEN_BLOCK
+            a = HAZEL_GEN + (b - 11) * GEN_BLOCK
         ELSE
             a = &0F00 + (b - 16) * GEN_BLOCK
         ENDIF
@@ -217,7 +221,7 @@ MACRO GBLOCKS f
 ENDMACRO
 .gsave_lo GBLOCKS 0
 .gsave_hi GBLOCKS 1
-ASSERT &0400 + 11 * GEN_BLOCK <= &0800 AND &0A00 + 5 * GEN_BLOCK <= &0C00 AND &0F00 + 8 * GEN_BLOCK <= &1200
+ASSERT &0400 + 11 * GEN_BLOCK <= &0800 AND &0F00 + 8 * GEN_BLOCK <= &1200
 
 \ Point ptr at sprite line Y (C = 0, stays 0): the compact sprite
 \ routines call this instead of doing it inline (tools/make_sprites.py)
