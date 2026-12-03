@@ -16,9 +16,9 @@ build/planet1.bin: tools/make_planet.py tools/c64mem.py c64/src/graphics/planet_
 	mkdir -p build
 	$(PYTHON) -I tools/make_planet.py 1 $@
 
-build/sprites.asm build/sprite_defs.asm build/boot.txt: tools/make_sprites.py tools/c64mem.py c64/src/graphics/sprites.asm c64/src/graphics/charset.asm c64/src/graphics/enemy_sprites.asm bbc/src/wave_data.asm
+build/sprites.asm build/sprite_defs.asm build/boot.txt: tools/make_sprites.py tools/c64mem.py c64/src/graphics/sprites.asm c64/src/graphics/charset.asm c64/src/graphics/enemy_sprites.asm bbc/src/wavedata_1.asm
 	mkdir -p build
-	$(PYTHON) -I tools/make_sprites.py build/sprites.asm build/sprite_defs.asm build/boot.txt bbc/src/wave_data.asm
+	$(PYTHON) -I tools/make_sprites.py build/sprites.asm build/sprite_defs.asm build/boot.txt bbc/src/wavedata_1.asm
 
 build/panel_data.asm: tools/make_panel.py tools/c64mem.py c64/src/graphics/charset.asm c64/src/iridisalpha.asm
 	mkdir -p build

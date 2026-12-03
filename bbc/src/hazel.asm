@@ -505,18 +505,23 @@ NS = 11                         \ stars drawn (star_index)
 .e_w    SKIP 2 * NS
 
 .hazel_end
-ASSERT hazel_end <= HAZEL_GEN       \ the ships' save blocks (objects.asm)
-PRINT "HAZEL free:", HAZEL_END - hazel_end, "bytes"
+ASSERT hazel_end <= WAVEDATA_ORG    \ then the wave records, then the ships' save blocks (objects.asm)
+PRINT "HAZEL free:", WAVEDATA_ORG - hazel_end, "bytes"
+
+\ Planet 1's wave records (wavedata.asm describes the slot)
+ORG WAVEDATA_ORG
+INCLUDE "bbc/src/wavedata_1.asm"
+ASSERT wd_end - WAVEDATA_ORG <= WAVEDATA_SIZE
 
 CLEAR &0E00, HAZEL_LOAD + HAZEL_END - HAZEL_ORG
-COPYBLOCK hazel_start, hazel_end, HAZEL_LOAD
+COPYBLOCK hazel_start, wd_end, HAZEL_LOAD
 ORG &0E00
 .hazel_copy
 {
     SEI
     LDA ACCCON : PHA
     ORA #8 : STA ACCCON
-    LDY #HI(hazel_end - hazel_start + 255)
+    LDY #HI(wd_end - hazel_start + 255)
 .page
     LDX #0
 .lp
@@ -533,4 +538,4 @@ ORG &0E00
     RTS
 }
 ASSERT P% <= HAZEL_LOAD
-SAVE "HAZEL", &0E00, HAZEL_LOAD + hazel_end - hazel_start, hazel_copy
+SAVE "HAZEL", &0E00, HAZEL_LOAD + wd_end - hazel_start, hazel_copy

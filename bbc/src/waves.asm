@@ -19,7 +19,8 @@
 ORG WAVES_ORG
 GUARD SPRITE4_ORG
 .waves_start
-INCLUDE "bbc/src/wave_data.asm"
+INCLUDE "bbc/src/wavedata.asm"      \ equates only; the records are in HAZEL
+INCLUDE "bbc/src/random_page.asm"
 
 \ C64 zero page
 bulletOffsetRate         = &B0
@@ -41,7 +42,6 @@ EXPLOSION_START      = &ED
 BLANK_SPRITE         = &F0
 GILBY_AIRBORNE_LEFT  = IMG_GILBY_LEFT      \ compared with g_sprite
 GILBY_AIRBORNE_RIGHT = IMG_GILBY_RIGHT
-planet1Level1Data2ndStage  = wave_A078
 
 BLACK = 0 : WHITE = 1 : RED = 2 : CYAN = 3 : PURPLE = 4 : GREEN = 5
 BLUE = 6 : YELLOW = 7 : ORANGE = 8 : BROWN = 9 : LTRED = 10 : GRAY1 = 11
@@ -528,26 +528,9 @@ BULLET_FIX = 16
 
     \ Get the current planet
     PLA
-    TAX
-    BEQ b55FF
+    \ Both planets always show the same planet and the slot holds only
+    \ that planet's levels, so the planet number is not needed
 
-    \ X is the current planet.
-    \ Move the pointer to the location in levelDataPerPlanet for the
-    \ current planet.
-.b55EF
-    LDA levelDataPtrLo
-    CLC
-    ADC #&28
-    STA levelDataPtrLo
-    LDA levelDataPtrHi
-    ADC #&00
-    STA levelDataPtrHi
-    DEX
-    BNE b55EF
-
-    \ Use currentLevelInCurrentPlanet as an index into the section
-    \ of levelDataPerPlanet for the level in the current planet. What we're
-    \ retrieving here is a pointer to the data in planetData.
 .b55FF
     LDA currentLevelInCurrentPlanet
     ASL A

@@ -110,6 +110,9 @@ def wave_groups(path):
         m = re.match(r'^planet1Level(\d+)Data = (wave_\w+)', line)
         if m:
             roots.append((int(m.group(1)), m.group(2)))
+        m = re.match(r'^\s+EQUB HI\((wave_\w+)\), LO\(', line)    # wavedata_N.asm
+        if m:
+            roots.append((len(roots) + 1, m.group(1)))
     groups, seen = [], set()
     for _, root in sorted(roots):
         todo = [root]
