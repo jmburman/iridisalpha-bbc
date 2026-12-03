@@ -36,6 +36,9 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 .flow_warp_to
 {
     STA warp_new
+    CPX #5 : BCC in_range       \ the C64's pointer counts on past 4 once
+    LDX #0                      \ the cheats unlock more planets than there are
+.in_range
     STX warp_to
     LDX #&FF : TXS
     JSR split_stop
