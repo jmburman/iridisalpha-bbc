@@ -44,9 +44,16 @@ GUARD &07F4
 {
     JSR pal
     JSR stars
+    LDA gph : CMP #1 : BNE still
     JSR cater_move
     JMP cater_draw
+.still
+    RTS
 }
+\ 0: erase it (late in the frame), 1: move and draw it (early in the next),
+\ 2: leave it alone. So it is on screen for 2 frames in 3, and only the
+\ frame in which it is away can show a tear.
+.gph EQUB 0
 
 \ tp += column * 8 (A = column)
 .add_col
@@ -175,7 +182,7 @@ NG = 5
 .cater_draw
 {
     INC gtick
-    LDA gtick : LSR A : LSR A : LSR A : AND #3
+    LDA gtick : LSR A : LSR A : AND #3
     CMP cur_f : BEQ same
     STA cur_f : TAY
     LDA fr_lo,Y : STA tq : LDA fr_hi,Y : STA tq + 1
@@ -252,6 +259,13 @@ NG = 5
 \ T2 high = &E5 is 15ms after the vsync), take them away, first drawn last
 .erase
 {
+    LDA gph : BEQ now
+    CMP #2 : BNE next
+    LDA #&FF : STA gph
+.next
+    INC gph
+    RTS
+.now
 .wait
     LDA UVIA_T2CH : CMP #&E5 : BCS wait
     LDX #0
@@ -266,6 +280,7 @@ NG = 5
 .nx
     LDX gi
     INX : CPX #NG : BNE el
+    INC gph
     RTS
 }
 
