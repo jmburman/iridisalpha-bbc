@@ -193,7 +193,7 @@ KEY_E = &DD                     \ INKEY -35
     TYA : STA sk_edge,X : PLA
     RTS
 }
-.sk_edge EQUB 0, 0, 0, 0
+.sk_edge EQUB 0, 0, 0, 0, 0, 0
 
 \ M: music on/off, S: sound effects on/off (the same mutes as the title's)
 .snd_keys
@@ -207,29 +207,36 @@ KEY_E = &DD                     \ INKEY -35
 .done RTS
 }
 
-\ Cheat mode: C switches it on and off (a red C in the panel). While on:
-\ Gilby has three lives, the energy store doesn't run down, and N skips
-\ to the next level of the upper planet.
+\ Cheats, each its own key (a red letter in the panel shows it is on):
+\   L infinite Gilbies    P infinite energy (the store never runs down, so
+\   no death by depletion or overload)    N skips a level (upper planet)
+\   if either is on
 .cheat_frame
 {
-    LDX #2 : LDA #(&AD EOR &FF) : JSR kedge
-    BEQ keep
+    LDX #2 : LDA #(&A9 EOR &FF) : JSR kedge : BEQ p
     LDA cheat : EOR #1 : STA cheat
-.keep
-    LDA cheat : BEQ off
-    LDA #&43 : STA PANEL_CH + 58
-    LDA #RED : STA PANEL_COL + 58
+.p  INX : LDA #(&C8 EOR &FF) : JSR kedge : BEQ ind
+    LDA cheat : EOR #2 : STA cheat
+.ind
+    LDX #1
+.il LDA #&20 : STA PANEL_CH + 58,X
+    LDA cheat : AND mask,X : BEQ nx
+    LDA letter,X : STA PANEL_CH + 58,X
+    LDA #RED : STA PANEL_COL + 58,X
+.nx DEX : BPL il
+    LDA cheat : AND #1 : BEQ e
     LDA #2 : STA gilbiesLeft
+.e  LDA cheat : AND #2 : BEQ n
     LDA #&80 : STA updateEnergyStorageInterval
-    LDX #3 : LDA #(&AA EOR &FF) : JSR kedge
-    BEQ done
+.n  LDA cheat : BEQ done
+    LDX #5 : LDA #(&AA EOR &FF) : JSR kedge : BEQ done
     LDX oldTopPlanetIndex
     LDA #1 : STA enemiesKilledTopPlanetsSinceLastUpdate,X
     JMP UpdateTopPlanetProgressData
-.off
-    LDA #&20 : STA PANEL_CH + 58
 .done
     RTS
+.mask EQUB 1, 2
+.letter EQUB &4C, &50
 }
 .cheat EQUB 0
 .enh_down EQUB 0
