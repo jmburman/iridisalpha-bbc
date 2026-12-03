@@ -42,4 +42,4 @@ DONE (step15d): three teletext instruction pages (game, controls, cheats and pro
 
 ### Open design question (2026-12-03)
 
-In the C64 the top and bottom planets can be on different planets at once (separate topPlanetPointerIndex / bottomPlanetPointerIndex, separate warp gates). Our memory holds one planet's pictures, waves and sprites. Proposed: both planets warp together (they always show the same planet). A decision card is with Jools; until answered, build the same-planet version.
+In the C64 the top and bottom planets can be on different planets at once (separate topPlanetPointerIndex / bottomPlanetPointerIndex, separate warp gates). Our memory holds one planet's pictures, waves and sprites. Decided by Jools (2026-12-03): both planets warp together now (they always show the same planet); independent planets later if memory allows.
