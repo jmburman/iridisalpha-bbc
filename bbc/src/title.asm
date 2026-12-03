@@ -8,6 +8,9 @@ OSCLI = &FFF7
 {
     LDX #&FF : TXS
     LDA #0 : STA attractModeSelected
+    \ Escape is an ordinary key: it used to break out with 'Bad program'
+    LDA #229 : LDX #1 : LDY #0 : JSR OSBYTE
+    LDA #&7C : JSR OSBYTE
     JSR sound_reset
     JSR text_mode
     LDX #LO(load_tx) : LDY #HI(load_tx)         \ the moving parts (titlex.asm)
