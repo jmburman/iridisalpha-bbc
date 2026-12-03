@@ -25,3 +25,10 @@ C. The warp itself: warp gate hit sets the planet for warp (C64 lines 1937-1970)
 D. Memory: bank 4 GAME is full, so any new C64 code goes in HAZEL or a per-planet overlay.
 
 DONE (step15d): three teletext instruction pages (game, controls, cheats and progress) before the loading screen, SPACE to continue. tools/make_instructions.py writes build/instr.asm (the INSTR program, run first from !BOOT). Edit the PAGES list there when keys or features change.
+
+### Findings for planets 2-5 (measured 2026-12-03)
+
+- tools/extract_waves.py works for every planet (roots planetNLevel1Data..20, planet 5 has fewer levels). Records: planet 1 60, planet 2 48, planet 3 70, planet 4 51, planet 5 50 (40 bytes each). The current WAVES file is 8.5 KB, so a per-planet WAVES swap needs a slot sized for planet 3.
+- tools/make_sprites.py with each planet's wave file fits easily: planet 1 fills banks 5, 6 and 7 (about 43 KB); planets 2-5 need about 26 KB each (banks 5 and part of 6).
+- The disc is the problem: 122 KB of 200 KB used now. Each extra planet adds about 35 KB (sprites 26, planet picture 6, waves 3). Four planets = about 140 KB. Removing BENCH and SCROLL saves 7 KB, not enough.
+- Plan: a double-sided disc image (.dsd, 400 KB). Side 1 as now; side 2 holds planets 2-5 (`*SRLOAD :2.NAME`). Two BeebAsm runs (disc.asm, disc2.asm) and a small script that interleaves the tracks into one .dsd. Needs a check that BeebEm and jsbeeb load it as a Master DSD.
