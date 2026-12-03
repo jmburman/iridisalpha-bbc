@@ -32,3 +32,10 @@ DONE (step15d): three teletext instruction pages (game, controls, cheats and pro
 - tools/make_sprites.py with each planet's wave file fits easily: planet 1 fills banks 5, 6 and 7 (about 43 KB); planets 2-5 need about 26 KB each (banks 5 and part of 6).
 - The disc is the problem: 122 KB of 200 KB used now. Each extra planet adds about 35 KB (sprites 26, planet picture 6, waves 3). Four planets = about 140 KB. Removing BENCH and SCROLL saves 7 KB, not enough.
 - Plan: a double-sided disc image (.dsd, 400 KB). Side 1 as now; side 2 holds planets 2-5 (`*SRLOAD :2.NAME`). Two BeebAsm runs (disc.asm, disc2.asm) and a small script that interleaves the tracks into one .dsd. Needs a check that BeebEm and jsbeeb load it as a Master DSD.
+
+### Where the per-planet wave data lives (design, 2026-12-03)
+
+- Side 2 and `*SRLOAD :2.` work (step16a.dsd, tools/make_dsd.py, bbc/src/disc2.asm).
+- WAVES (bank 4) holds both the wave interpreter code and planet 1's 60 records (2.4 KB), and has no room for a bigger planet (planet 3 has 70 records). Bank 4 is full, so the records move out: a WAVEDATA file per planet, assembled at one fixed address in HAZEL (4.6 KB there, about 3.6 KB free), laid out as `levelDataPerPlanet` (40 bytes), then `attackWaveData`, then the records. The interpreter only names levelDataPerPlanet, attackWaveData and the planet1Level1Data/2ndStage tables (waves.asm 44, 814-828), so those become equates into the fixed layout.
+- A warp loads the planet's WAVEDATA to a scratch buffer (&3000, free while the warp screen is up), pages HAZEL in and copies it. The planet picture goes straight to bank 7 and the sprites to the banks as now. random_page (256 bytes, shared by all planets) stays in bank 4.
+- Check first: planet1Level1Data2ndStage/planet1Level1Data tables (C64 lines 1397-1411) are probably planet-specific in the original; read what they are for before moving them.
