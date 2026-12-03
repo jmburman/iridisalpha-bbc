@@ -1,6 +1,6 @@
 # Steps 5 to 9: from slice to a playable game
 
-Status 2026-12-02. Disc: `iridis-step9.ssd` (branch `claude/project-thread-svw3ps`).
+Status 2026-12-03. Disc: `iridis-step10.ssd` (branch `claude/project-thread-svw3ps`).
 
 The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
 its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
@@ -17,6 +17,7 @@ screen, and losing the last one shows the final score and goes back to the title
 | 8a | Gilby's death, explosion and background flash, lives, the restart and game over screens | `panel.asm`, `flow.asm` |
 | 7 | Sound effects | `sound.asm`, `sn.asm`, `tools/make_sound.py` |
 | 9 | Title screen and music, loading screen, attract mode | `title.asm`, `title_music.asm`, `tools/make_title.py` |
+| 10 | Entropy (the neglected planet decays, storm alarm flash, death by entropy) and the speed points multiplier ("#n" in the panel) | `panel.asm`, `waves.asm` |
 
 ## How faithful it is
 
@@ -40,6 +41,10 @@ Changed for the BBC:
   title colours, but all stripes share one colour instead of seven. The jumping Gilbies and the stars aren't there.
   The text lines name the BBC keys, and "SPACE EASY/HARD", F1 pause and Q quit are left out because they aren't
   ported.
+- **Entropy timing.** The C64 runs InitializePlanetEntropyStatus once per pass of its main loop, which spins
+  several times a frame, so its speed depends on how busy the raster interrupt is. Here it runs once a frame and
+  `ENTROPY_PASSES` (32) stands in for the C64's 256 passes, which makes each step about 10 seconds and death about
+  90 seconds after the lower planet is left alone. That's an estimate, not a measurement.
 - **Attract mode** uses planet 1 at level 1 with both planets awake. The C64 also picks random planets and levels.
 
 ## What is still missing
@@ -52,6 +57,9 @@ Changed for the BBC:
   C64's warp sequence, which takes roughly 10 seconds on a real DFS and is far slower than the C64. A second option
   is to make the sprite routines smaller (fewer pre-shifted copies, slower drawing), which would cost frame time.
   Either way it needs a decision before work starts.
+- Hard mode, and with it dying by hitting the landscape (C64 CheckForLandscapeCollisionAndWarpThenProcessJoystickInput
+  only kills Gilby when difficultySetting is hard). It needs the C64's sprite-to-background collision, done in
+  software.
 - The bonus phase, the progress display screen, pause modes (Made in France, DNA), easy/hard, quitting with Q.
 - The level entry sequence (the planet surface appearing byte by byte).
 
@@ -60,8 +68,8 @@ Changed for the BBC:
 | Where | Free |
 |---|---|
 | Main RAM (&1A00-&2FFF) | 39 bytes |
-| Bank 4 GAME (&8340-&97FF) | about 140 bytes |
-| Bank 4 WAVES (&9E00-&BFFF) | about 160 bytes |
+| Bank 4 GAME (&8340-&97FF) | 2 bytes |
+| Bank 4 WAVES (&9E00-&BFFF) | 35 bytes |
 | Banks 5, 6, 7 (sprites) | 64, 12 and 182 bytes |
 
 Space was found for steps 7 and 9 by drawing the dormant planet's text with the panel's glyphs (768 bytes of

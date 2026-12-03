@@ -281,13 +281,28 @@ gilbyCurrentState   = g_state
     \ colour, for as many frames as starFieldInitialStateArray - 1 says.
     \ The game's palette is set again each frame (split.asm), so this
     \ changes its entry 0.
+    \ The storm alarm (C64 FlashBorderAndBackground): while the
+    \ neglected planet's entropy is at its last step, a white flash
+    \ every third frame
+    LDA currentEntropy : BEQ no_entropy
+    LDA borderFlashControl1 : BNE black
+    DEC borderFlashControl2 : BNE no_flash
+    LDA #1 : STA borderFlashControl1
+    LDA #&00 : BEQ set          \ white
+.black
+    DEC borderFlashControl1 : BNE no_flash
+    LDA #2 : STA borderFlashControl2
+    LDA #&07 : BNE set          \ black
+.no_entropy
     LDA gilbyExploding : BEQ no_flash
     DEC starFieldInitialStateArray - 1
     BNE flash
     LDA #0 : STA gilbyExploding
 .flash
     AND #7 : TAX
-    LDA flash_pal,X : STA pal_sets + PAL_GAME
+    LDA flash_pal,X
+.set
+    STA pal_sets + PAL_GAME
 .no_flash
     RTS
 \ C64 colours 0-7 as palette entry 0 (physical colour EOR 7)
@@ -2945,6 +2960,38 @@ attackShipsMSBXPosOffsetArray = P%-&01
     EQUB &00, &0A, &14, &1E, &28, &32, &3C, &46
     EQUB &50
 
+.borderFlashControl2 EQUB &02
+.borderFlashControl1 EQUB &01
+
+\ ---- C64 iridisalpha.asm lines 4266-4297: the points multiplier, which
+\ depends on Gilby's speed, shown as "#n" in the panel (LINE22_COL23)
+.UpdateDisplayedScoringRate
+{
+    LDA #&23 : STA PANEL_CH + 63
+    LDA #WHITE : STA PANEL_COL + 63
+    LDA currentGilbySpeed
+    BPL pos
+    EOR #&FF
+    CLC : ADC #&01
+.pos
+    TAX
+    LDA scoreToScoringRateMap,X
+    TAY
+    LDA scoringRateToScoreMap,Y
+    CLC : ADC #&30
+    STA PANEL_CH + 64
+    LDA scoreColors,Y
+    STA PANEL_COL + 64
+    STY lastRegisteredScoringRate
+    RTS
+}
+.scoreToScoringRateMap
+    EQUB &00, &00, &01, &01, &01, &01, &02, &02
+    EQUB &02, &02, &02, &02, &02, &02, &03, &03
+    EQUB &04, &04, &03, &02, &02, &01, &01, &01
+    EQUB &01, &01, &01, &01, &01, &01
+.scoringRateToScoreMap EQUB &00, &01, &02, &04, &08
+.scoreColors EQUB BLUE, PURPLE, GREEN, YELLOW, WHITE
 
 INCLUDE "bbc/src/sound.asm"
 

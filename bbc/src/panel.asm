@@ -62,6 +62,8 @@ ASSERT game_start = &8340       \ tools/make_sprites.py boot line
     LDA attractModeCountdown : BNE playing
     JMP flow_attract_over
 .playing
+    JSR InitializePlanetEntropyStatus
+    JSR UpdateDisplayedScoringRate
     JSR UpdateScores
     LDA controlPanelColorDoesntNeedUpdating
     BEQ no_colour
@@ -237,6 +239,59 @@ TEARDROP_EXPLOSION1 = &FC
 .done
     RTS
 }
+\ ---- C64 iridisalpha.asm lines 4299-4400: entropy. The planet Gilby
+\ is on stays at 8; the other one loses a step every 16 x 256 passes of
+\ the C64's main loop, and Gilby dies when it goes past 0. The C64's
+\ loop runs several times a frame; this runs once a frame, so a pass
+\ here counts as ENTROPY_PASSES / 256 of the C64's (a guess at the
+\ C64's speed: a step every 10 seconds or so)
+ENTROPY_PASSES = 32
+.InitializePlanetEntropyStatus
+{
+    LDA lowerPlanetActivated : BNE entropy_done
+    LDA #&08
+    LDX setToZeroIfOnUpperPlanet : BEQ upper
+    STA lowerPlanetEntropyStatus : BNE skip
+.upper
+    STA upperPlanetEntropyStatus
+.skip
+    DEC entropyUpdateRate : BNE UpdateDisplayedEntropyStatus
+    LDA #ENTROPY_PASSES : STA entropyUpdateRate
+    DEC entropyDisplayUpdateRate : BNE UpdateDisplayedEntropyStatus
+    LDA #&10 : STA entropyDisplayUpdateRate
+    LDA #&00 : STA currentEntropy
+    \ the planet Gilby isn't on (X = 0 upper, 1 lower)
+    TAX
+    LDA setToZeroIfOnUpperPlanet : BNE other
+    INX
+.other
+    DEC upperPlanetEntropyStatus,X
+    BNE nz
+    INC currentEntropy
+.nz
+    LDA upperPlanetEntropyStatus,X
+    CMP #&FF : BNE UpdateDisplayedEntropyStatus
+    LDA #&02
+    STA reasonGilbyDied \ Entropy
+    JMP GilbyDied
+}
+\ The two planets' entropy as the colours of the panel's corner cells
+.UpdateDisplayedEntropyStatus
+{
+    LDX #1
+.lp
+    LDA #&08 : SEC : SBC upperPlanetEntropyStatus,X : TAY
+    LDA mapPlanetEntropyToColor,Y
+    LDY entropy_cells,X
+    STA PANEL_COL,Y : STA PANEL_COL + 1,Y
+    STA PANEL_COL + 40,Y : STA PANEL_COL + 41,Y
+    DEX
+    BPL lp
+}
+.entropy_done RTS
+.entropy_cells            EQUB 0, 80
+.entropyUpdateRate        EQUB &A3
+.entropyDisplayUpdateRate EQUB &23
 .mapPlanetEntropyToColor  EQUB WHITE, YELLOW, CYAN, GREEN, PURPLE
 .explosionXPosOffSet      EQUB &02, &06, &00
 .explosionXPosOffset1     EQUB &50, &A0, &40

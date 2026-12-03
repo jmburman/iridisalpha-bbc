@@ -65,6 +65,10 @@
     STA gilbyHasJustDied
     STA levelRestartInProgress
     STA gilbyExploding
+    STA currentEntropy
+    LDX #8                      \ (PerformPlanetWarp)
+    STX upperPlanetEntropyStatus
+    STX lowerPlanetEntropyStatus
     LDX #1                      \ panel colours back (SetUpGameScreen)
     STX controlPanelColorDoesntNeedUpdating
     STX controlPanelIsGrey
