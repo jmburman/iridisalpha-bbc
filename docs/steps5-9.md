@@ -1,6 +1,6 @@
 # Steps 5 to 9: from slice to a playable game
 
-Status 2026-12-03. Disc: `iridis-step11.ssd` (branch `claude/project-thread-svw3ps`).
+Status 2026-12-03. Disc: `iridis-step12.ssd` (branch `claude/project-thread-svw3ps`).
 
 The disc now boots like a finished game: the title picture appears as the loading screen, then the title screen plays
 its music until you press RETURN (or, after four tunes, it runs the attract mode demo). A game runs on planet 1 with
@@ -17,6 +17,7 @@ screen, and losing the last one shows the final score and goes back to the title
 | 8a | Gilby's death, explosion and background flash, lives, the restart and game over screens | `panel.asm`, `flow.asm` |
 | 7 | Sound effects | `sound.asm`, `sn.asm`, `tools/make_sound.py` |
 | 9 | Title screen and music, loading screen, attract mode | `title.asm`, `title_music.asm`, `tools/make_title.py` |
+| 12 | Gilby coloured by energy (the other one blue), the moving starfield (`hazel.asm`) | `hazel.asm`, `waves.asm` |
 | 10 | Entropy (the neglected planet decays, storm alarm flash, death by entropy) and the speed points multiplier ("#n" in the panel) | `panel.asm`, `waves.asm` |
 
 ## How faithful it is
@@ -45,6 +46,10 @@ Changed for the BBC:
   several times a frame, so its speed depends on how busy the raster interrupt is. Here it runs once a frame and
   `ENTROPY_PASSES` (32) stands in for the C64's 256 passes, which makes each step about 10 seconds and death about
   90 seconds after the lower planet is left alone. That's an estimate, not a measurement.
+- **Starfield.** The C64 shows one sprite as 15 dashes down the whole screen, behind the planets. The planets scroll
+  here, so a star can't sit in one: the 7 upper stars share the sky above the upper planet and the 4 lower ones the
+  sky below the lower one. They move, wrap and lengthen with Gilby's speed as the C64's do, in three shades for its
+  three speeds. The 15th star and the ones in the gap between the planets are left out. Cost: about 1.2ms a frame.
 - **Attract mode** uses planet 1 at level 1 with both planets awake. The C64 also picks random planets and levels.
 
 ## What is still missing

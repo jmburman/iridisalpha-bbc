@@ -221,30 +221,6 @@ gilbyCurrentState   = g_state
     FOR r, 0, 3 : EQUB HI(LOWER_BASE + r * ROW_BYTES) : NEXT
 }
 
-\ Plot the stars (all fixed for now) into the hidden buffer. Sprites put
-\ back what they cover, so this only runs when a buffer is built.
-.plot_stars
-{
-    LDA #LO(TOP_ADDR) : STA ptr
-    LDA #HI(TOP_ADDR) : STA ptr+1
-    LDX #0
-    LDY #0
-.lp
-    TXA : AND #3 : TAY
-    LDA star_bytes,Y
-    LDY #0 : STA (ptr),Y
-    CLC
-    LDA ptr : ADC #53 : STA ptr
-    BCC nc
-    INC ptr+1
-.nc
-    INX
-    CPX #72
-    BNE lp
-    RTS
-.star_bytes
-    EQUB &AA, &55, &22, &14
-}
 
 \ C64 surfaceDataInactiveLowerPlanet, secondLevelSurfaceDataInactivePlanet
 \ (in row order) and textForInactiveLowerPlanet (screen codes)
@@ -266,6 +242,7 @@ gilbyCurrentState   = g_state
     LDA g_y : STA gilbyVerticalPositionUpperPlanet
     LDA joy : EOR #&FF : STA joystickInput
     JSR PlaySoundEffects
+    JSR ScrollStarfield         \ hazel.asm
     JSR PerformMainGameProcessing
     JSR UpdateAndAnimateAttackShips
     JSR UpdateBulletPositions

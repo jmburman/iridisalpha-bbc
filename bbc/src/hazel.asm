@@ -140,6 +140,269 @@ ENTROPY_PASSES = 32
     EQUB &80, &AA, &82, &A8, &A2, &88, &A0, &8A
     EQUB &82, &82, &A2, &A0, &A0, &88, &A8, &A0
 
+\ ---- The starfield (C64 lines 5526-5545, 6176-6210, 6345-6380).
+\ The C64 moves one sprite down the screen with its raster interrupts:
+\ every 6 lines it shows one star, a 2-line dash. Stars 0-6 are above
+\ the upper planet's surface and 11-14 below the lower one's (7-10 fall
+\ in the gap, where the interrupts skip them, and the lower ones only
+\ show once the lower planet is awake). Each star moves by Gilby's speed
+\ every 2, 3 or 4 frames, the slow ones darker, and the dashes get longer
+\ as Gilby speeds up. Sprite 7 is behind the planets, so a star is only
+\ drawn into empty screen bytes.
+
+\ Once a tick (waves_frame): ScrollStarfieldAndThenPlanets
+.ScrollStarfield
+{
+    LDX #&0F
+    LDA #&00
+    STA starFieldAnimationRate
+    LDA currentGilbySpeed
+    BPL lp
+    LDA #&FF
+    STA starFieldAnimationRate
+.lp
+    DEC starFieldCurrentStateArray,X
+    BNE next
+    LDA star_rate - 1,X
+    STA starFieldCurrentStateArray,X
+    LDA starFieldXPosArray - 1,X
+    CPX #&08
+    BMI upper
+    SEC
+    SBC currentGilbySpeed
+    STA starFieldXPosArray - 1,X
+    LDA starFieldXPosMSBArray - 1,X
+    SBC starFieldAnimationRate
+    JMP msb
+.upper
+    CLC
+    ADC currentGilbySpeed
+    STA starFieldXPosArray - 1,X
+    LDA starFieldXPosMSBArray - 1,X
+    ADC starFieldAnimationRate
+.msb
+    AND #&01
+    STA starFieldXPosMSBArray - 1,X
+.next
+    DEX
+    BNE lp
+    RTS
+}
+.starFieldAnimationRate EQUB 0
+.starFieldXPosArray
+    EQUB &44, &CD, &9F, &F7, &EF, &7F, &79, &2D, &9D, &D5, &01, &79, &96, &FB, &C0
+.starFieldXPosMSBArray
+    EQUB &01, &00, &01, &00, &01, &01, &00, &01, &00, &00, &00, &01, &00, &01, &00
+\ (the C64's starFieldInitialStateArray: frames between moves)
+.star_rate
+    EQUB 2, 3, 4, 3, 2, 3, 4, 3, 2, 3, 4, 3, 2, 2, 3
+.starFieldCurrentStateArray
+    EQUB 4, 2, 3, 4, 3, 2, 3, 4, 3, 2, 3, 4, 3, 2, 2, 3
+
+\ Once a frame, before draw_objects (slice.asm main loop): move this
+\ buffer's stars to where they are now. erase_objects has already put
+\ back what the sprites covered.
+NS = 11                         \ stars drawn (star_index)
+.stars_frame
+{
+    LDA back : BEQ b0
+    LDA #NS
+.b0
+    STA st_base
+    \ dash length from Gilby's speed (DrawParallaxOfStarfieldInGilbyDirection)
+    LDA currentGilbySpeed : BPL pos
+    EOR #&FF : CLC : ADC #1
+.pos
+    LSR A : LSR A
+    CMP #6 : BCC wok
+    LDA #6
+.wok
+    TAX : LDA star_width,X : STA st_width
+    \ the lower stars only once the lower planet is awake
+    LDX #NS - 1
+    LDA lowerPlanetActivated : BEQ all
+    LDX #6
+.all
+    STX st_si
+.star
+    LDA st_si : CLC : ADC st_base : STA st_j
+    LDX st_si
+    LDY star_index,X
+    \ MODE 2 pixel (x - 24) / 2, if on screen
+    LDA starFieldXPosArray,Y : SEC : SBC #24 : STA st_px
+    LDA starFieldXPosMSBArray,Y : SBC #0
+    BCC off
+    LSR A : ROR st_px
+    LDA st_px : CMP #160 : BCC on
+.off
+    LDA #&FF : STA st_px
+.on
+    \ nothing to do if it is drawn like this already
+    LDX st_j
+    LDA st_px : CMP e_key,X : BNE changed
+    LDA st_width : CMP e_w,X : BEQ next
+.changed
+    JSR star_erase
+    LDX st_j
+    LDA st_px : STA e_key,X
+    LDA st_width : STA e_w,X
+    LDA st_px : CMP #&FF : BEQ next
+    JSR star_draw
+.next
+    DEC st_si
+    BMI done
+    JMP star
+.done
+    RTS
+}
+
+\ Take the star j away: each byte that still holds it (planet bytes
+\ never do: they use logical colours 0-7, the stars 12-15)
+.star_erase
+{
+    LDX st_j
+    LDA e_n,X : BEQ none
+    STA st_n
+    LDA #0 : STA e_n,X
+    LDA e_p1lo,X : STA ptr
+    LDA e_p1hi,X : STA ptr+1
+    LDA e_p2lo,X : STA ptr2
+    LDA e_p2hi,X : STA ptr2+1
+    LDA e_col,X : STA st_colour
+    LDA e_cov,X : TAX
+    LDY #0
+.eb
+    LDA star_cov,X : AND st_colour : STA st_pat
+    LDA (ptr),Y : CMP st_pat : BNE e1
+    LDA #0 : STA (ptr),Y
+.e1
+    LDA (ptr2),Y : CMP st_pat : BNE e2
+    LDA #0 : STA (ptr2),Y
+.e2
+    TYA : CLC : ADC #8 : TAY
+    INX
+    DEC st_n
+    BNE eb
+.none
+    RTS
+}
+
+\ Draw the star si (j in this buffer) at pixel st_px: two lines of up to
+\ 3 bytes, into empty bytes only (sprite 7 is behind the planets)
+.star_draw
+{
+    \ colour by speed: rate 2 light grey (white), 3 grey (cyan), 4 dark
+    \ grey (blue)
+    LDX st_si
+    LDY star_index,X
+    LDX star_rate,Y
+    LDA star_colour - 2,X : STA st_colour
+    \ its bytes: star_cov from cov_start (by odd pixel and length),
+    \ not past the right edge
+    LDA st_px : AND #1 : ASL A : ASL A : CLC : ADC st_width : TAX
+    LDA cov_start - 1,X : STA st_cov
+    LDA cov_n - 1,X : STA st_n
+    LDA st_px : LSR A : STA st_col
+    CLC : ADC st_n : SEC : SBC #80 : BCC fits
+    BEQ fits
+    EOR #&FF : SEC : ADC st_n : STA st_n    \ n - (col + n - 80)
+.fits
+    LDA #0 : STA st_col8 + 1
+    LDA st_col : ASL A : ASL A : ASL A : ROL st_col8 + 1
+    STA st_col8
+    \ its two lines: the second one byte on unless the first ends its
+    \ character row
+    LDX st_si
+    LDY star_line,X
+    LDA (tlo),Y : CLC : ADC st_col8 : STA ptr
+    LDA (thi),Y : ADC st_col8 + 1 : STA ptr+1
+    TYA : AND #7 : CMP #7 : BEQ new_row
+    LDA ptr : CLC : ADC #1 : STA ptr2   \ (low 3 bits were not 7)
+    LDA ptr+1 : STA ptr2+1
+    JMP drawn
+.new_row
+    INY
+    LDA (tlo),Y : CLC : ADC st_col8 : STA ptr2
+    LDA (thi),Y : ADC st_col8 + 1 : STA ptr2+1
+.drawn
+    LDX st_j
+    LDA ptr : STA e_p1lo,X
+    LDA ptr+1 : STA e_p1hi,X
+    LDA ptr2 : STA e_p2lo,X
+    LDA ptr2+1 : STA e_p2hi,X
+    LDA st_colour : STA e_col,X
+    LDA st_cov : STA e_cov,X
+    LDA st_n : STA e_n,X
+    LDX st_cov
+    LDY #0
+.db
+    LDA star_cov,X : AND st_colour : STA st_pat
+    LDA (ptr),Y : BNE d1
+    LDA st_pat : STA (ptr),Y
+.d1
+    LDA (ptr2),Y : BNE d2
+    LDA st_pat : STA (ptr2),Y
+.d2
+    TYA : CLC : ADC #8 : TAY
+    INX
+    DEC st_n
+    BNE db
+    RTS
+}
+
+\ Called when a buffer is built (slice.asm): no stars drawn in it yet
+.stars_reset
+{
+    LDX #2 * NS - 1
+.lp
+    LDA #0 : STA e_n,X : STA e_w,X
+    LDA #&FF : STA e_key,X
+    DEX
+    BPL lp
+    RTS
+}
+
+.st_base   EQUB 0
+.st_j      EQUB 0
+.st_n      EQUB 0
+.st_si     EQUB 0
+.st_width  EQUB 1
+.st_colour EQUB 0
+.st_pat    EQUB 0
+.st_px     EQUB 0
+.st_col    EQUB 0
+.st_col8   EQUB 0, 0
+.st_cov    EQUB 0
+\ the stars drawn, then their screen lines. The C64 spreads them over
+\ the whole play area, behind the planets; here the bands scroll, so a
+\ star can't sit in one. The 7 upper ones share the sky above the
+\ upper planet (rows 0-5) and the 4 lower ones the sky below the lower
+\ planet (rows 16-20), in the C64's top to bottom order.
+.star_index EQUB 0, 1, 2, 3, 4, 5, 6, 11, 12, 13, 14
+.star_line
+    EQUB 6, 12, 18, 24, 30, 36, 42
+    EQUB 130, 139, 148, 157
+\ starfieldSpriteAnimationData's dash length in MODE 2 pixels, by speed / 4
+.star_width EQUB 1, 2, 2, 3, 3, 4, 4
+\ logical 15 (white), 14 (cyan), 12 (blue) in both pixels of a byte
+.star_colour EQUB &FF, &FC, &F0
+\ pixel masks of a dash's bytes, by (odd start x 4) + length - 1
+.star_cov
+    EQUB &AA, &FF, &FF, &AA, &FF, &FF           \ even: 1, 2, 3 (2), 4 (2)
+    EQUB &55, &55, &AA, &55, &FF, &55, &FF, &AA \ odd: 1, 2 (2), 3 (2), 4 (3)
+.cov_start EQUB 0, 1, 2, 4, 6, 7, 9, 11
+.cov_n     EQUB 1, 1, 2, 2, 1, 2, 2, 3
+\ per buffer and star: its lines' addresses, colour, masks and bytes
+.e_p1lo SKIP 2 * NS
+.e_p1hi SKIP 2 * NS
+.e_p2lo SKIP 2 * NS
+.e_p2hi SKIP 2 * NS
+.e_col  SKIP 2 * NS
+.e_cov  SKIP 2 * NS
+.e_n    SKIP 2 * NS
+.e_key  SKIP 2 * NS
+.e_w    SKIP 2 * NS
+
 .hazel_end
 PRINT "HAZEL free:", HAZEL_END - hazel_end, "bytes"
 

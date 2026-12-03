@@ -137,6 +137,7 @@ INCLUDE "bbc/src/line_tables.asm"
     JSR planet_out
     JSR wake_lower              \ waves.asm: the lower planet woke up
     JSR update_band_lines
+    JSR stars_frame             \ hazel.asm
     JSR draw_objects
     LDA #19 : JSR OSBYTE        \ wait for vsync
     JSR flip
@@ -194,7 +195,7 @@ INCLUDE "bbc/src/gilby.asm"
 \ Draw the whole hidden buffer at world position 0
 .init_buffer
 {
-    JSR plot_stars              \ waves.asm, bank 4
+    JSR stars_reset             \ hazel.asm: the stars move now
     LDA #0 : STA wx : STA wx+1
     JSR planet_in
     JSR full_redraw
