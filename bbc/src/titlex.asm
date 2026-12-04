@@ -30,6 +30,8 @@ GUARD &07F4
 {
     LDA phase : AND #15 : TAY
     LDA title_rainbow,Y : EOR #7 : STA gv + 1
+    LDA phase : CLC : ADC #8 : AND #15 : TAY
+    LDA title_rainbow,Y : EOR #7 : STA gv + 2       \ logical 2: the opposite colour
     LDX #15
 .lp
     LDA tx_ixh,X : STA tmpv
@@ -171,6 +173,7 @@ NG = 5
 \ is at SAVE_AT + k * 64 + X * 12
 .patch
 {
+    JSR patch_colour
     LDA save_off,X
     STA sv0 + 1 : STA rv0 + 1 : CLC : ADC #64
     STA sv1 + 1 : STA rv1 + 1 : CLC : ADC #64
@@ -190,6 +193,7 @@ NG = 5
     LDY #95
 .cp
     LDA (tq),Y : STA WORK,Y : DEY : BPL cp
+    JSR gil_swap
 .same
     LDX #NG - 1
 .cd
@@ -232,16 +236,16 @@ NG = 5
 .gdl
     LDY #0  : LDA (tp),Y
 .sv0 STA &0A00,X
-    AND WORK + 48,X : ORA WORK,X : STA (tp),Y
+    AND WORK + 48,X : .od0 ORA WORK,X : STA (tp),Y
     LDY #8  : LDA (tp),Y
 .sv1 STA &0A00,X
-    AND WORK + 60,X : ORA WORK + 12,X : STA (tp),Y
+    AND WORK + 60,X : .od1 ORA WORK + 12,X : STA (tp),Y
     LDY #16 : LDA (tp),Y
 .sv2 STA &0A00,X
-    AND WORK + 72,X : ORA WORK + 24,X : STA (tp),Y
+    AND WORK + 72,X : .od2 ORA WORK + 24,X : STA (tp),Y
     LDY #24 : LDA (tp),Y
 .sv3 STA &0A00,X
-    AND WORK + 84,X : ORA WORK + 36,X : STA (tp),Y
+    AND WORK + 84,X : .od3 ORA WORK + 36,X : STA (tp),Y
     JSR next_line
     INX : CPX #12 : BNE gdl
     RTS
@@ -307,9 +311,32 @@ INCLUDE "build/titlex_data.asm"
 PRINT "TITLEX ends at", ~tx_end, "free", &07F4 - tx_end
 SAVE "TITLEX", tx_start, tx_end
 
-CLEAR GILDATA, GILDATA + 400
+CLEAR GILDATA, GILDATA + 512
 ORG GILDATA
 .gil_start
 INCLUDE "build/titleg_data.asm"
+\ the same picture with logical colours 1 and 2 swapped (nibbles swapped)
+.gil_swap
+{
+    LDY #47
+.sw
+    LDA WORK,Y
+    CMP #&80 : ROL A : CMP #&80 : ROL A : CMP #&80 : ROL A : CMP #&80 : ROL A
+    STA WORK + 96,Y : DEY : BPL sw
+    RTS
+}
+\ every other segment is drawn in the other colour (WORK + 96 holds its data)
+.patch_colour
+{
+    TXA : AND #1 : BEQ a0
+    LDA #96 : BNE a1
+.a0 LDA #0
+.a1 CLC : ADC #LO(WORK) : STA od0 + 1
+    CLC : ADC #12 : STA od1 + 1
+    CLC : ADC #12 : STA od2 + 1
+    CLC : ADC #12 : STA od3 + 1
+    RTS
+}
+
 .gil_end
 SAVE "TITLEG", gil_start, gil_end

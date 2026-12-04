@@ -10,7 +10,7 @@ Also wanted:
 
 - DONE (step15a): M turns music on/off, S turns sound effects on/off (title and game).
 - DONE (step15c): cheat keys, each separate: L infinite Gilbies, P infinite energy (no depletion/overload deaths), N skips a level while either is on. A red L or P in the panel shows it is on.
-- Title caterpillar: use the ground Gilby (with legs), not the spacecraft, with a different colour per segment. Needs per-segment colour sprites or plane swaps, and the title palette allows only logical colours 1-3 in the lower half.
+- Title caterpillar (step19d): alternate segments use logical colours 1 and 2, which cycle the rainbow half a turn apart (the stars share logical 2). Logical 3 is the white text, so only two colours fit. Original idea: use the ground Gilby (with legs), not the spacecraft, with a different colour per segment. Needs per-segment colour sprites or plane swaps, and the title palette allows only logical colours 1-3 in the lower half.
 - Still missing from the earlier list: bonus phase, C64 pause mini games. Done since: F1 pause (18a), high scores saved to disc as HSCORES (18b).
 
 Enhancements go behind the E key (original/enhanced) so the default stays faithful.
@@ -77,3 +77,11 @@ buffer); bullet colours do not cycle; iBall wraps/clips (hidden) at the screen e
 effects and the '%' decoration on the end screens are left out.
 Return path note: the bonus program trashes main RAM, so flow_bonus saves the MOS IRQ1V in
 bonus_irq and flow_bonus_done puts it back in split_old_irq1v before split_stop.
+
+## Bonus phase renderer (step19c, 2026-12-04)
+
+Double-buffered (main/shadow RAM, flip at vsync), 25 fps cadence (at least two vsyncs per render), sprites drawn by patched unrolled code in character-row pieces with blank lines cropped (bp_l0/bp_l1), faces panel copied only when the window moves. Worst case (full-speed scroll) is about 18 fps: each scrolled row is drawn into both buffers (about 11K cycles each). Possible next steps: cell-level row copies, faster panel copy.
+
+## Not ported: level-entry sequence (found 2026-12-04)
+
+levelEntrySequenceActive is never set on the BBC, so the C64's roughly five-second level start (the planet drawn in gradually while six rainbow-coloured Gilbies fan out, DrawLevelEntryAndWarpGilbyAnimation) is missing. The same animation runs on warps.
