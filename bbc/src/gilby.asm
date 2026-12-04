@@ -20,6 +20,7 @@ G_LAUNCH     = 2        \ LAUNCHED_INTO_AIR
 G_LANDING    = 3        \ LANDED (on the way down)
 G_AIR        = 4        \ AIRBORNE
 
+g_gate = &AC               \ zero page: the map char under Gilby (waves.asm looks for a warp gate)
 YPOS_SURFACE = &6D
 YPOS_TOP     = &38      \ C64 stops at &30; our sky is 8 lines shorter
 GILBY_X      = 76       \ C64 sprite X &B0, in MODE 2 pixels
@@ -40,43 +41,48 @@ J_UP = 1 : J_DOWN = 2 : J_LEFT = 4 : J_RIGHT = 8 : J_FIRE = 16
     DEC g_joy_rate
     BNE no_joy
     LDA #2 : STA g_joy_rate
+.joy_call                       \ attract mode (title.asm) changes this call
     JSR read_joystick
+    JSR planet_in
     JSR check_over_land
+    JSR planet_out
     JSR gilby_joystick
 .no_joy
     JSR gilby_earthbound
     JMP gilby_airborne
 
-\ joy = keys pressed, as J_* bits (1 = pressed; the C64's are 0)
+\ joy = keys pressed, as J_* bits (1 = pressed; the C64's are 0).
+\ Reads the keyboard matrix through the System VIA rather than OSBYTE
+\ &81, which is about ten times slower.
+SYSVIA_ORB  = &FE40
+SYSVIA_DDRA = &FE43
+SYSVIA_ORA_NH = &FE4F
+
+\ A = bit to set in joy if the key with INKEY code k is down
+MACRO KEY_BIT k, bit
+    LDA #(k EOR &FF) : STA SYSVIA_ORA_NH
+    LDA SYSVIA_ORA_NH : BPL up
+    LDA joy : ORA #bit : STA joy
+.up
+ENDMACRO
+
 .read_joystick
 {
     LDA #0 : STA joy
-    LDX #KEY_AT : JSR key_down : BEQ up
-    LDX #KEY_COLON : JSR key_down : BEQ up
-    LDX #KEY_COMMA : JSR key_down : BNE not_up
-.up
-    LDA #J_UP : STA joy
-.not_up
-    LDX #KEY_SLASH : JSR key_down : BNE not_down
-    LDA joy : ORA #J_DOWN : STA joy
-.not_down
-    LDX #KEY_Z : JSR key_down : BNE not_left
-    LDA joy : ORA #J_LEFT : STA joy
-.not_left
-    LDX #KEY_X : JSR key_down : BNE not_right
-    LDA joy : ORA #J_RIGHT : STA joy
-.not_right
-    LDX #KEY_RET : JSR key_down : BNE not_fire
-    LDA joy : ORA #J_FIRE : STA joy
-.not_fire
+    SEI
+    LDA #3 : STA SYSVIA_ORB     \ keyboard auto-scan off
+    LDA #&7F : STA SYSVIA_DDRA
+    { KEY_BIT KEY_AT, J_UP }
+    { KEY_BIT KEY_COLON, J_UP }
+    { KEY_BIT KEY_COMMA, J_UP }
+    { KEY_BIT KEY_SLASH, J_DOWN }
+    { KEY_BIT KEY_Z, J_LEFT }
+    { KEY_BIT KEY_X, J_RIGHT }
+    { KEY_BIT KEY_RET, J_FIRE }
+    LDA #&0B : STA SYSVIA_ORB   \ auto-scan back on
+    CLI
     RTS
 }
-
-\ Z set if the key with INKEY code X is pressed
-.key_down
-    LDA #&81 : LDY #&FF : JSR OSBYTE
-    CPX #&FF
-    RTS
 
 \ The C64 looks at the character under Gilby on the planet's bottom row
 \ (screen line 10, column 20): land is &41 or &43.
@@ -97,13 +103,12 @@ J_UP = 1 : J_DOWN = 2 : J_LEFT = 4 : J_RIGHT = 8 : J_FIRE = 16
     JSR map_ptr
     LDA mp+1 : CLC : ADC #12 : STA mp+1     \ layer 3, the bottom row
     LDY #0
-    LDA (mp),Y
-    CMP #&41 - &40 : BEQ land
-    CMP #&43 - &40 : BNE done
-.land
+    LDA (mp),Y : STA g_gate
+    AND #&FD : CMP #&41 - &40 : BNE done        \ land: &41 or &43
     INC g_over_land
 .done
     RTS
+
 }
 
 \ UpdateCurrentGilbySprite
@@ -143,6 +148,10 @@ J_UP = 1 : J_DOWN = 2 : J_LEFT = 4 : J_RIGHT = 8 : J_FIRE = 16
 \ The joystick handlers for each state
 .gilby_joystick
 {
+    \ every state handler starts with ProcessFireButtonPressed (waves.asm)
+    LDA joy : EOR #&FF : STA joystickInput
+    LDA g_y : STA gilbyVerticalPositionUpperPlanet
+    JSR ProcessFireButtonPressed
     LDA g_state
     CMP #G_STAND : BNE not_stand
     JMP standing
@@ -167,7 +176,7 @@ J_UP = 1 : J_DOWN = 2 : J_LEFT = 4 : J_RIGHT = 8 : J_FIRE = 16
     LDA #&1A : LDX #&1F : LDY #1 : JSR set_anim
 .no_turn_l
     INC c_speed
-    LDA c_speed : CMP #&18 : BNE rts2
+    LDA c_speed : CMP gilbySpeedLimit : BNE rts2
     DEC c_speed
 .rts2
     RTS
@@ -178,7 +187,7 @@ J_UP = 1 : J_DOWN = 2 : J_LEFT = 4 : J_RIGHT = 8 : J_FIRE = 16
     LDA #&1F : LDX #&24 : LDY #1 : JSR set_anim
 .no_turn_r
     DEC c_speed
-    LDA c_speed : CMP #&E6 : BNE rts2
+    LDA c_speed : CMP gilbySpeedLimit+1 : BNE rts2
     INC c_speed
     RTS
 .decelerate

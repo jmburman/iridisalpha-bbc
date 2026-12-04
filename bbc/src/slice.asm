@@ -23,9 +23,11 @@ ROMSEL  = &FE30
 ROMSEL_COPY = &F4
 
 INCLUDE "bbc/src/split_defs.asm"
+INCLUDE "bbc/src/panel_defs.asm"
 INCLUDE "build/sprite_defs.asm"
 
-DATA_BANK = 4
+DATA_BANK = 4           \ paged in normally: wave code and tables
+PLANET_BANK = 7         \ the planet's tiles and map, paged in to draw the bands
 TILES_UP  = &8000       \ 64 tiles x 16 bytes
 TILES_LO  = &8400       \ same, flipped vertically
 MAP       = &8800       \ 4 layers x &400 char codes (0-63)
@@ -65,29 +67,26 @@ thi     = &A0           \ 2: and high bytes
 eline   = &A2           \ line being erased or saved
 trlo    = &A3           \ 2: hidden buffer's reversed line table, low bytes
 trhi    = &A5           \ 2: and high bytes
-top_line = &A7          \ top display line of the sprite being drawn
+twin_on = &A7           \ bit 7 set: also draw columns into their twin
+lo_dorm = &AB           \ bit 7 set: the lower planet is dormant (waves.asm)
 
 ACCCON  = &FE34         \ bit 2 X: CPU sees shadow; bit 0 D: show shadow
 
 ORG &1A00               \ &0E00-&19FF: sprite save areas and line tables
 GUARD &3000
 
-.start
-    LDA #22 : JSR OSWRCH
-    LDA #2  : JSR OSWRCH
-    LDX #0
-.vdu
-    LDA vdu_init,X
-    JSR OSWRCH
-    INX
-    CPX #vdu_init_end - vdu_init
-    BNE vdu
+INCLUDE "bbc/src/line_tables.asm"
 
-    \ Page in the planet data
+.start
+    \ Page in bank 4: the game's flow (flow.asm) is there
     SEI
     LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
     CLI
+    JMP flow_boot
 
+\ One life: flow.asm comes here with MODE 2 set up and the game's
+\ state ready, and leaves the main loop through panel_frame
+.game_run
     LDA #0 : STA speed : STA frac : STA decay : STA gwx : STA gwx+1
     JSR init_tables
 
@@ -105,16 +104,40 @@ GUARD &3000
     JSR set_lower
     LDA #1 : STA back
     JSR select_back
+    JSR panel_init              \ panel.asm, bank 4: draws into both buffers
     JSR split_start
 
 .main_loop
+    \ Run the game once for every frame since the last pass, so it keeps
+    \ the C64's speed when a busy frame takes longer than 20ms to draw
+    LDA split_frames : TAX
+    SEC : SBC last_frames
+    STX last_frames
+    BEQ one
+    CMP #3 : BCC ticks
+    LDA #2                      \ at most one frame of catching up
+    BNE ticks
+.one
+    LDA #1
+.ticks
+    STA catch_up
+    STA pass_ticks
+.tick
     JSR move_world
     JSR update_objects
+    JSR waves_frame             \ the attack waves (waves.asm, bank 4)
+    DEC catch_up
+    BNE tick
+    JSR panel_frame             \ panel.asm: scores, panel colours, redraws
+    JSR map_wave_sprites
     JSR select_tables
     JSR erase_objects           \ before scrolling: Gilby restores band bytes
+    JSR planet_in
     JSR sync_back
+    JSR planet_out
+    JSR wake_lower              \ waves.asm: the lower planet woke up
     JSR update_band_lines
-    JSR plot_stars
+    JSR stars_frame             \ hazel.asm
     JSR draw_objects
     LDA #19 : JSR OSBYTE        \ wait for vsync
     JSR flip
@@ -172,9 +195,11 @@ INCLUDE "bbc/src/gilby.asm"
 \ Draw the whole hidden buffer at world position 0
 .init_buffer
 {
-    JSR draw_static
+    JSR stars_reset             \ hazel.asm: the stars move now
     LDA #0 : STA wx : STA wx+1
+    JSR planet_in
     JSR full_redraw
+    JSR planet_out
     JMP save_state
 }
 
@@ -201,6 +226,7 @@ INCLUDE "bbc/src/gilby.asm"
     LDA dist+1 : BNE not_right
     LDA dist : BEQ done
     CMP #41 : BCS not_right
+    JSR cap_steps
 .right
     JSR step_right
     DEC dist
@@ -213,6 +239,7 @@ INCLUDE "bbc/src/gilby.asm"
     LDA #HI(PLANET_BYTES) : SBC dist+1
     BNE far
     LDA dist : CMP #41 : BCS far
+    JSR cap_steps
 .left
     JSR step_left
     DEC dist
@@ -234,6 +261,25 @@ INCLUDE "bbc/src/gilby.asm"
     LDA up_ofs+1 : STA buf_up_hi,X
     LDA lo_ofs : STA buf_lo_lo,X
     LDA lo_ofs+1 : STA buf_lo_hi,X
+    RTS
+}
+
+\ At most MAX_STEPS column steps a frame (each is about 1ms): a buffer
+\ further behind than that is shown up to a column behind and catches up
+\ next time, which it does because the most Gilby can move in two frames
+\ is less than MAX_STEPS on average.
+\ A pass that ran the game twice (catching up) may take twice as many.
+MAX_STEPS = 3
+.cap_steps
+{
+    LDA pass_ticks : LSR A      \ C = 1 for a normal pass
+    LDA #MAX_STEPS
+    BCS cap
+    ASL A
+.cap
+    CMP dist : BCS ok           \ dist <= cap
+    STA dist
+.ok
     RTS
 }
 
@@ -309,10 +355,15 @@ INCLUDE "bbc/src/gilby.asm"
     LDA up_ofs : CMP #LO(RING_STEPS) : BNE up_ok
     LDA #0 : STA up_ofs : STA up_ofs+1
 .up_ok
+    LDA up_ofs : STA tmp : LDA up_ofs+1 : STA tmp+1
+    LDA #79 : JSR need_twin
     LDA #79 : JSR world_col     \ yc = wx + 79
     JSR upper_ptr
     LDA #79 : JSR ptr_add_col
     JSR draw_upper_col
+    BIT lo_dorm : BPL lower_on  \ a dormant lower band stays put
+    RTS
+.lower_on
     \ lower band: offset - 1, 0 -> 320 first
     LDA lo_ofs : ORA lo_ofs+1 : BNE lo_ok
     LDA #LO(RING_STEPS) : STA lo_ofs
@@ -321,6 +372,8 @@ INCLUDE "bbc/src/gilby.asm"
     LDA lo_ofs : BNE nb : DEC lo_ofs+1
 .nb
     DEC lo_ofs
+    LDA lo_ofs : STA tmp : LDA lo_ofs+1 : STA tmp+1
+    LDA #0 : JSR need_twin
     LDA #79 : JSR world_col
     JSR lower_ptr
     JMP draw_lower_col
@@ -344,9 +397,14 @@ INCLUDE "bbc/src/gilby.asm"
     LDA up_ofs : BNE nb2 : DEC up_ofs+1
 .nb2
     DEC up_ofs
+    LDA up_ofs : STA tmp : LDA up_ofs+1 : STA tmp+1
+    LDA #0 : JSR need_twin
     LDA #0 : JSR world_col      \ yc = wx
     JSR upper_ptr
     JSR draw_upper_col
+    BIT lo_dorm : BPL lower_on
+    RTS
+.lower_on
     \ lower band: offset + 1, 320 -> 0
     INC lo_ofs : BNE nc : INC lo_ofs+1
 .nc
@@ -354,6 +412,8 @@ INCLUDE "bbc/src/gilby.asm"
     LDA lo_ofs : CMP #LO(RING_STEPS) : BNE lo_ok
     LDA #0 : STA lo_ofs : STA lo_ofs+1
 .lo_ok
+    LDA lo_ofs : STA tmp : LDA lo_ofs+1 : STA tmp+1
+    LDA #79 : JSR need_twin
     LDA #0 : JSR world_col
     JSR lower_ptr
     LDA #79 : JSR ptr_add_col
@@ -461,10 +521,14 @@ INCLUDE "bbc/src/gilby.asm"
 }
 
 .full_redraw
+    LDA #&FF : STA twin_on
     LDA #0
     STA up_ofs : STA up_ofs+1 : STA lo_ofs : STA lo_ofs+1
     JSR redraw_upper
-    JMP redraw_lower
+    BIT lo_dorm : BPL redraw_lower
+    JSR planet_out              \ draw_dormant is in bank 4 (waves.asm)
+    JSR draw_dormant
+    JMP planet_in
 
 \ Full band redraws (start-up, or after a big jump). These copy whole 16-byte characters
 \ where they can, which is about twice as fast as column by column.
@@ -538,8 +602,12 @@ MACRO COPY16
     LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
 ENDMACRO
 
-\ Copy one 8-byte half-tile the same way
+\ Copy one 8-byte half-tile the same way. Only columns 0-79 of the ring
+\ (and their twins at 320-399) are ever on screen twice, so other columns
+\ skip the twin (twin_on bit 7 clear).
 MACRO COPY8
+    BIT twin_on
+    BPL single
     JSR set_twin
     FOR l, 0, 7
         LDY #l
@@ -547,10 +615,37 @@ MACRO COPY8
         STA (ptr),Y
         STA (ptr2),Y
     NEXT
+    JMP next_row
+.single
+    FOR l, 0, 7
+        LDY #l
+        LDA (src),Y
+        STA (ptr),Y
+    NEXT
+.next_row
     CLC
     LDA ptr : ADC #LO(ROW_BYTES) : STA ptr
     LDA ptr+1 : ADC #HI(ROW_BYTES) : STA ptr+1
 ENDMACRO
+
+\ twin_on = &FF if ring column A + (tmp) (offset 0-319, A 0 or 79) is
+\ below 80 or at 320 or more, else 0
+.need_twin
+{
+    CLC
+    ADC tmp : STA tmp
+    LDA tmp+1 : ADC #0 : STA tmp+1
+    BNE high                    \ 256 or more
+    LDA tmp : CMP #80 : BCC yes
+.no
+    LDA #0 : STA twin_on
+    RTS
+.high
+    LDA tmp : CMP #LO(320) : BCC no
+.yes
+    LDA #&FF : STA twin_on
+    RTS
+}
 
 \ src = tile base + A * 16
 MACRO TILE_SRC base
@@ -628,7 +723,9 @@ ENDMACRO
     COPY8
     LDA mp+1 : CLC : ADC #4 : STA mp+1
     DEX
-    BNE lp
+    BEQ done
+    JMP lp
+.done
     RTS
 }
 
@@ -651,58 +748,39 @@ ENDMACRO
     COPY8
     LDA mp+1 : SEC : SBC #4 : STA mp+1
     DEX
-    BNE lp
+    BEQ done
+    JMP lp
+.done
     RTS
 }
 
-\ ---------------------------------------------------------------
-\ Static parts: placeholder panel stripes
-
-.draw_static
+\ Page the planet's bank in and out. Code in bank 4 must not run while
+\ it is in, so routines that bank 4 calls page it back before returning.
+.planet_in
+    LDA #PLANET_BANK : STA ROMSEL_COPY : STA ROMSEL
+    RTS
+.planet_out
+    LDA #DATA_BANK : STA ROMSEL_COPY : STA ROMSEL
+    RTS
+.redraw_lower_far
+    JSR planet_in
+    JSR redraw_lower
+    JMP planet_out
+\ Copy 16 bytes from (src) in the planet's bank to (ptr)
+.copy16
 {
-    \ placeholder panel: the last two rows of BOTTOM (rows 22-23)
-    LDA #LO(BOTTOM_ADDR + 6 * ROW_BYTES) : STA ptr
-    LDA #HI(BOTTOM_ADDR + 6 * ROW_BYTES) : STA ptr+1
-    LDA #2 : STA rowc
-.prow
-    LDA #80 : STA col
-.pcell
-    LDX rowc
-    LDA panel_colours-1,X
-    LDY #7
-.pbyte
-    STA (ptr),Y
+    JSR planet_in
+    LDY #15
+.cp
+    LDA (src),Y : STA (ptr),Y
     DEY
-    BPL pbyte
-    CLC
-    LDA ptr : ADC #8 : STA ptr
-    BCC nc2
-    INC ptr+1
-.nc2
-    DEC col
-    BNE pcell
-    DEC rowc
-    BNE prow
-    RTS
+    BPL cp
+    JMP planet_out
 }
 
-.panel_colours
-    PIX 5, 5 : PIX 4, 4
-
-\ Cursor off; planet 1 palette: C64 brown -> red, light blue -> blue,
-\ light green char colour (green in multicolour mode) -> green.
-\ Sprites: 4 = red ($D025), 5 = white ($D026), 6 = Gilby (yellow for
-\ now), 7 = saucers (cyan for now).
-.vdu_init
-    EQUB 23,1,0,0,0,0,0,0,0,0
-    EQUB 19,1,1,0,0,0
-    EQUB 19,2,4,0,0,0
-    EQUB 19,3,2,0,0,0
-    EQUB 19,4,1,0,0,0
-    EQUB 19,5,7,0,0,0
-    EQUB 19,6,3,0,0,0
-    EQUB 19,7,6,0,0,0
-.vdu_init_end
+.last_frames EQUB 0
+.catch_up EQUB 0
+.pass_ticks EQUB 1
 
 .end
-SAVE "SLICE", start, end
+SAVE "SLICE", &1A00, end, start
