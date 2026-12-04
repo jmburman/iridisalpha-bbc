@@ -268,6 +268,7 @@ gilbyCurrentState   = g_state
     LDA joy : EOR #&FF : STA joystickInput
     JSR PlaySoundEffects
     JSR ScrollStarfield         \ hazel.asm
+    JSR entry_frame             \ entry.asm: the level-start sequence
     JSR PerformMainGameProcessing
     JSR UpdateAndAnimateAttackShips
     JSR UpdateBulletPositions

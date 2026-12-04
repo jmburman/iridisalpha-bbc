@@ -85,3 +85,8 @@ Double-buffered (main/shadow RAM, flip at vsync), 25 fps cadence (at least two v
 ## Not ported: level-entry sequence (found 2026-12-04)
 
 levelEntrySequenceActive is never set on the BBC, so the C64's roughly five-second level start (the planet drawn in gradually while six rainbow-coloured Gilbies fan out, DrawLevelEntryAndWarpGilbyAnimation) is missing. The same animation runs on warps.
+
+## Level-start sequence (step 20, 2026-12-04)
+
+bbc/src/entry.asm (bank 4 waves region). life_reset ends in entry_begin: sets levelEntrySequenceActive (the ported C64 code already skips waves, bullets and collisions while it is set), plays levelEntrySoundEffect (tools/make_sound.py writes it to build/sound_data2.asm) and the start flash. waves_frame calls entry_frame, 256 game frames: the planet's three palette colours (logical 1-3) return at random with rising probability, then the true colours come from warp.asm's planet_pal tables by warp_n. Not ported: the six rainbow Gilbies (need Gilby's images in six more sprite slots).
+Also found: `make -B` broke because the titlex/titleg rule ran the generator twice (fixed with a dependency); a clean build now reproduces the shipped disc.

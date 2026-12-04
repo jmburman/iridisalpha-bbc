@@ -201,6 +201,8 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 .txtWarping EQUS "WARPING TO PLANET "
 INCLUDE "build/warp_cmds.asm"
 INCLUDE "bbc/src/hs_data.asm"
+INCLUDE "bbc/src/entry.asm"
+INCLUDE "build/sound_data2.asm"
 .warp_end
 PRINT "waves end at", ~warp_end
 \ASSERT

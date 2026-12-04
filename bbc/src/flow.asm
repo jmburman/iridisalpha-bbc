@@ -100,7 +100,7 @@
     LDA gilby_start,X : STA g_state,X
     DEX
     BPL g
-    JMP sound_reset
+    JMP entry_begin             \ (entry.asm: sound_reset, then the level-start sequence)
 }
 .gilby_start SKIP joy - g_state
 .saved_ier EQUB 0
