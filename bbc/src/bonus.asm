@@ -208,6 +208,11 @@ KEY_ESC   = &70
     LDA bp_col1,X : AND #15 : TAY : LDA bbc_col,Y : TAY : LDA dim,Y : EOR #7 : ORA #&10 : STA &FE21
     LDA bp_col2,X : AND #15 : TAY : LDA bbc_col,Y : TAY : LDA dim,Y : EOR #7 : ORA #&20 : STA &FE21
     LDA bp_col3,X : AND #7 : TAY : LDA bbc_col,Y : EOR #7 : ORA #&30 : STA &FE21
+    LDA ENH : BEQ keep
+    LDA #&13 : STA &FE21                \ enhanced: blue walls, yellow finish, magenta bumpers
+    LDA #&24 : STA &FE21
+    LDA #&32 : STA &FE21
+.keep
     RTS
 }
 
@@ -336,8 +341,13 @@ KEY_ESC   = &70
 .crtc_hi FOR r, 0, 31 : EQUB HI((SCRN + r * 640) DIV 8) : NEXT
 
 \ X = ring row: draw its 40 mirror characters
+ENH = &0BFA                      \ 1: the enhanced version (set by flow_bonus)
+
 .bp_draw_row
 {
+    LDA ENH : BEQ orig
+    JMP bp_draw_row_e
+.orig
     LDA rowlo,X : STA dst : LDA rowhi,X : STA dst + 1
     LDA mirlo,X : STA mp : LDA mirhi,X : STA mp + 1
     LDA #0 : STA tmp
@@ -362,16 +372,53 @@ NEXT
     RTS
 }
 
+\ The enhanced rows: floor is black, walls (and the void) solid blue, bumpers
+\ magenta, the finish yellow. Far less to copy than the C64's decorated tiles.
+.bp_draw_row_e
+{
+    LDA rowlo,X : STA dst : LDA rowhi,X : STA dst + 1
+    LDA mirlo,X : STA mp : LDA mirhi,X : STA mp + 1
+    LDA #0 : STA tmp
+.ch
+    LDY tmp : LDA (mp),Y
+    LDX #1                              \ the void is wall
+    CMP #&40 : BCC cls
+    AND #&3F : TAY
+    LDX #0
+    LDA bp_effects,Y
+    CMP #&20 : BCC cls
+    CMP #&23 : BCS cls
+    SEC : SBC #&1F : TAX                \ $20 wall 1, $21 bumper 2, $22 finish 3
+.cls
+    LDA e_body,X : LDY #15
+FOR u, 0, 14
+    STA (dst),Y : DEY
+NEXT
+    STA (dst),Y
+    LDA dst : CLC : ADC #16 : STA dst : BCC nc : INC dst + 1
+.nc INC tmp : LDA tmp : CMP #40 : BEQ done : JMP ch
+.done
+    RTS
+.e_body EQUB 0, &03, &0F, &0C
+}
+
 \ X = ring row: black
 .bp_blank_row
 {
     LDA rowlo,X : STA dst : LDA rowhi,X : STA dst + 1
-    LDA #0 : LDY #0
-.a  STA (dst),Y : INY : BNE a
-    INC dst + 1
-.b  STA (dst),Y : INY : BNE b
-    INC dst + 1
-.c  STA (dst),Y : INY : CPY #128 : BNE c
+    LDA #0 : LDX #3
+.pg LDY #0
+.bk
+FOR u, 0, 7
+    STA (dst),Y : INY
+NEXT
+    CPX #1 : BNE full
+    CPY #128 : BNE bk
+    BEQ pdone
+.full
+    CPY #0 : BNE bk
+.pdone
+    INC dst + 1 : DEX : BNE pg
     RTS
 }
 
@@ -895,11 +942,19 @@ KEY_RET = &49
 \ once a frame: channel 3 noise while snd_t runs
 .bp_sound_tick
 {
+    LDA ENH : BEQ fx
+    DEC tune_t : BPL fx
+    LDA #3 : STA tune_t
+    LDX tune_i : LDA tune_lo,X : JSR sn_write
+    LDX tune_i : LDA tune_hi,X : JSR sn_write
+    LDA #&95 : JSR sn_write             \ voice 1 fairly quiet
+    LDA tune_i : CLC : ADC #1 : AND #15 : STA tune_i
+.fx
     LDA snd_t : BEQ quiet
     DEC snd_t
     LDA snd_act : BNE out               \ (writing the noise register again every frame made it screech)
     LDA snd_f : JSR sn_write
-    LDA #&F5 : JSR sn_write             \ the noise channel's volume
+    LDA #&F4 : JSR sn_write             \ the noise channel's volume
     LDA #1 : STA snd_act
 .out RTS
 .quiet
@@ -907,6 +962,11 @@ KEY_RET = &49
     LDA #0 : STA snd_act
     LDA #&FF : JMP sn_write
 }
+.tune_t EQUB 0
+.tune_i EQUB 0
+\ the enhanced version's little tune: two arpeggios (SN periods)
+.tune_lo EQUB 143, 139, 143, 143, 143, 139, 143, 139, 139, 134, 140, 133, 140, 134, 139, 134
+.tune_hi EQUB 29, 23, 19, 14, 19, 23, 29, 23, 26, 22, 17, 13, 17, 22, 26, 22
 .snd_act EQUB 0
 
 \ ---------------------------------------------------------------

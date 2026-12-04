@@ -100,6 +100,7 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 .flow_bonus
 {
     LDX #&FF : TXS
+    LDA enhanced : STA &0BFA                \ the bonus phase draws its enhanced version (before split_stop pages HAZEL out)
     JSR split_stop
     LDA IRQ1V : STA bonus_irq : LDA IRQ1V + 1 : STA bonus_irq + 1   \ the MOS's, for the way back
     JSR text_mode
