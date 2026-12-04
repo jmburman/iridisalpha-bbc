@@ -138,11 +138,11 @@ KEY_ESC   = &70
     LDA #1 : STA elapsed
 .frame
     JSR bp_frame
-.w      LDA VSYNCS : SEC : SBC lastv : CMP #2 : BCC w
+    JSR bp_flip                         \ done at a vsync, never mid-frame
+    LDA VSYNCS : SEC : SBC LASTV
     CMP #4 : BCC ok : LDA #4
 .ok STA elapsed
-    LDA VSYNCS : STA lastv
-    JSR bp_flip
+    LDA VSYNCS : STA LASTV
     LDA collisions : BMI lost
     LDA bp_fin : BNE won
     LDA #KEY_ESC : JSR key_down : BEQ frame
@@ -1711,13 +1711,17 @@ PANEL_ROW = 22                  \ window row of the first strip
 
 \ Just after a vsync: show the buffer just drawn (its window start and the
 \ shadow/main switch together), and draw into the other
+.fbits EQUB 1, 4
 .bp_flip
 {
     LDX top
-    LDA #12 : STA &FE00 : LDA crtc_hi,X : STA &FE01
-    LDA #13 : STA &FE00 : LDA crtc_lo,X : STA &FE01
+    LDA crtc_hi,X : STA PEND_HI
+    LDA crtc_lo,X : STA PEND_LO
     LDA bbuf : EOR #1 : STA bbuf
-    JMP bp_select
+    LDA &FE34 : AND #&FA : LDX bbuf : ORA fbits,X : STA PEND_ACC
+    LDA #1 : STA PEND
+.sp LDA PEND : BNE sp               \ the vsync event (below) does the switch
+    RTS
 }
 
 .bp_select
@@ -1758,13 +1762,26 @@ PANEL_ROW = 22                  \ window row of the first strip
 .nlog EQUB 0
 }
 .elapsed EQUB 1
-.lastv   EQUB 0
 
 \ vsync events count frames in &0BFB (the game logic runs once per frame
 \ that has gone by, however long drawing took)
 VSYNCS = &0BFB
+PEND = &0BF0                    \ a flip waits to be done at the next vsync
+PEND_HI = &0BF1
+PEND_LO = &0BF2
+PEND_ACC = &0BF3
+LASTV = &0BF4                   \ VSYNCS when the last flip was done
 .ev_code
-    CMP #4 : BNE evr : INC VSYNCS
+    CMP #4 : BNE evr
+    INC VSYNCS
+    LDA PEND : BEQ evr
+    LDA VSYNCS : SEC : SBC LASTV : CMP #2 : BCC evr     \ (at least two vsyncs between flips)
+    PHA
+    LDA #12 : STA &FE00 : LDA PEND_HI : STA &FE01
+    LDA #13 : STA &FE00 : LDA PEND_LO : STA &FE01
+    LDA PEND_ACC : STA &FE34
+    LDA #0 : STA PEND
+    PLA
 .evr RTS
 .ev_end
 .old_evntv EQUW 0
@@ -1778,7 +1795,8 @@ VSYNCS = &0BFB
     LDA #&A0 : STA &220 : LDA #&0B : STA &221
     CLI
     LDA #14 : LDX #4 : JSR OSBYTE_X
-    LDA VSYNCS : STA lastv
+    LDA #0 : STA PEND
+    LDA VSYNCS : STA LASTV
     RTS
 }
 .bp_ev_off
