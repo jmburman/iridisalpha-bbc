@@ -4,8 +4,7 @@
 \ levelEntrySequenceActive) and the planets draw themselves in. On the C64
 \ the planet's charset is cleared and refilled one byte a frame in a random
 \ order. Here the planet's three colours (logical 1-3 of the game palette)
-\ come back at random, more and more often, so the land fades in as a
-\ shimmer. Not ported: the six rainbow Gilbies (DrawLevelEntryAndWarpGilbyAnimation),
+\ come back one at a time (a random fade just looked like flashing). Not ported: the six rainbow Gilbies (DrawLevelEntryAndWarpGilbyAnimation),
 \ which need Gilby's images drawn as six more sprites.
 
 \ called from life_reset instead of its last JMP sound_reset
@@ -29,9 +28,7 @@
     INC entryLevelSequenceCounter : BEQ finish
     LDX #2
 .lp
-    LDA entry_seed : ASL A : BCC nx : EOR #&1D
-.nx STA entry_seed
-    CMP entryLevelSequenceCounter : BCS dark
+    LDA entryLevelSequenceCounter : CMP entry_when,X : BCC dark
     LDY entry_slot,X : STX entry_x : JSR entry_true : LDX entry_x
     JMP nxt
 .dark
@@ -75,7 +72,7 @@
     DEX : BPL lp
     RTS
 }
-.entry_seed EQUB &B7
+.entry_when EQUB 120, 40, 190      \ frame each colour (slots 15, 1, 12) comes back, in turn
 .entry_slot EQUB 15, 1, 12
 .entry_x EQUB 0
 .entryLevelSequenceCounter EQUB 0

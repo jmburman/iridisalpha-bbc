@@ -23,7 +23,7 @@ Boot with SHIFT+BREAK.
 
 ### Known gaps
 
-- Level start: the six rainbow Gilbies are missing and the planet fades in rather than filling byte by byte.
+- Level start: the six rainbow Gilbies are missing and the planet builds up in colour stages rather than filling byte by byte.
 - The C64's pause-mode mini-games are not included.
 - Both halves of the screen always show the same planet.
 - Small bonus phase details (bullet colour cycling, the % decorations, iBall clipping at the edges).

@@ -35,12 +35,12 @@ place of the scrolling bonus phase.
 Everything in the C64 game except what is listed under "Not done": all five planets with their waves and levels,
 warping through the gates, the lower planet that wakes after planet 1 level 3, the control panel, entropy, the sound
 effects and music (on the SN76489), title screen and attract mode, easy and hard, high scores (saved to disc as
-HSCORES), the bonus phase, and the level-start sequence (about five seconds at each life, no enemies, the planet fades in).
+HSCORES), the bonus phase, and the level-start sequence (about five seconds at each life, no enemies, the planet builds up in colour stages).
 
 ## Not done
 
 - The six rainbow Gilbies of the level-start sequence (they need Gilby's images drawn as six more sprites, and there is no
-  memory left for that). The planet draw-in is a shimmering fade rather than the C64's byte-by-byte fill.
+  memory left for that). The planet draw-in is a colour-by-colour build-up rather than the C64's byte-by-byte fill.
 - The C64's pause-mode mini-games (F1 just pauses).
 - Different planets on the top and bottom halves at the same time. Both halves always show the same planet, because the
   memory cannot hold two planets' pictures, sprites and wave data. Hitting a warp gate warps both.
