@@ -109,6 +109,11 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     JSR split_stop
     LDA IRQ1V : STA bonus_irq : LDA IRQ1V + 1 : STA bonus_irq + 1   \ the MOS's, for the way back
     JSR text_mode
+    \ *LOAD it into the (blacked out) screen at &4000, then copy it into bank 5.
+    \ *SRLOAD took 16.6 s for BONUS in jsbeeb, a plain *LOAD 3.7 s.
+    LDX #0
+.bl LDA blank,X : JSR OSWRCH
+    INX : CPX #blank_end - blank : BNE bl
     LDX #LO(cmd) : LDY #HI(cmd)
     LDA bonus_kind : BEQ go
     LDX #LO(cmd2) : LDY #HI(cmd2)
@@ -117,12 +122,22 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 .cp LDA tr,X : STA &0900,X
     DEX : BPL cp
     JMP &0900
-.tr
+.tr                                     \ runs at &0900: 64 pages from &4000 to bank 5
     LDA #5 : STA &F4 : STA &FE30
+    LDX #&40
+    LDY #0
+.trc
+    LDA &4000,Y : STA &8000,Y
+    INY : BNE trc
+    INC &0900 + trc - tr + 2
+    INC &0900 + trc - tr + 5
+    DEX : BNE trc
     JMP &8000
 .tr_end
-.cmd EQUS "SRLOAD BONUS 8000 5 Q", 13
-.cmd2 EQUS "SRLOAD BRKOUT 8000 5 Q", 13
+.blank EQUB 19, 1, 0, 0, 0, 0, 19, 2, 0, 0, 0, 0, 19, 3, 0, 0, 0, 0
+.blank_end
+.cmd EQUS "LOAD BONUS 4000", 13
+.cmd2 EQUS "LOAD BRKOUT 4000", 13
 }
 
 \ The bonus phase is over (bonus.asm): the same planet again, then play on
