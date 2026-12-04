@@ -222,7 +222,7 @@ KEY_ESC   = &70
 .sl          EQUB 0            \ scrollLineOffset
 .off_up      EQUB &0A          \ offsetForScrollUp
 .off_down    EQUB 0            \ offsetForScrollDown
-.grace       EQUB &B0          \ aBC90: no input or collisions at first
+.grace       EQUB &1E          \ aBC90: no input or collisions at first
 .in_timer    EQUB 4            \ aB570
 .bul_timer   EQUB 4            \ aBB1A
 .decay       EQUB 4            \ aBA06
@@ -254,7 +254,7 @@ KEY_ESC   = &70
     LDA #0 : STA gx_hi : STA mvx : STA acc : STA sl : STA off_down : STA top
     LDA #1 : STA speed
     LDA #&0A : STA off_up
-    LDA #&B0 : STA grace
+    LDA #&1E : STA grace
     LDA #7 : STA collisions
     LDA #4 : STA in_timer : STA decay : STA col_timer
     \ the mirror starts as void ($20), the screen black
@@ -874,9 +874,10 @@ KEY_RET = &49
     TAX
     LDA snd_len,X : STA snd_t
     LDA snd_fr,X : STA snd_f
+    LDA #0 : STA snd_act
     RTS
 .snd_len EQUB 3, 4, 9
-.snd_fr  EQUB &0A, &04, &01
+.snd_fr  EQUB &E6, &E5, &E4
 }
 .snd_t EQUB 0
 .snd_f EQUB 0
@@ -896,12 +897,17 @@ KEY_RET = &49
 {
     LDA snd_t : BEQ quiet
     DEC snd_t
-    LDA #&E5 : JSR sn_write          \ noise, white, medium
-    LDA #&F2 : JSR sn_write          \ the noise channel's volume
-    RTS
+    LDA snd_act : BNE out               \ (writing the noise register again every frame made it screech)
+    LDA snd_f : JSR sn_write
+    LDA #&F2 : JSR sn_write             \ the noise channel's volume
+    LDA #1 : STA snd_act
+.out RTS
 .quiet
+    LDA snd_act : BEQ out
+    LDA #0 : STA snd_act
     LDA #&FF : JMP sn_write
 }
+.snd_act EQUB 0
 
 \ ---------------------------------------------------------------
 \ The iBall: one head with three followers, a trail of 64 positions
@@ -1610,6 +1616,9 @@ PANEL_ROW = 22                  \ window row of the first strip
     \ the content moved up sy_d rows: the first rows of the old faces go black
     CMP #3 : BCC dm : LDA #3
 .dm TAX : LDA #PANEL_ROW : JSR clrn
+    LDA #0 : STA sy_k
+.bl LDA oldt : CLC : ADC #25 : CLC : ADC sy_k : AND #31 : TAX : JSR bp_blank_row
+    INC sy_k : LDA sy_k : CMP sy_d : BNE bl
     LDA #0 : STA sy_k
 .dn LDA oldt : CLC : ADC #19 : CLC : ADC sy_k : AND #31 : TAX : JSR bp_draw_row
     INC sy_k : LDA sy_k : CMP sy_d : BNE dn
