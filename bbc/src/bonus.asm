@@ -899,7 +899,7 @@ KEY_RET = &49
     DEC snd_t
     LDA snd_act : BNE out               \ (writing the noise register again every frame made it screech)
     LDA snd_f : JSR sn_write
-    LDA #&F2 : JSR sn_write             \ the noise channel's volume
+    LDA #&F5 : JSR sn_write             \ the noise channel's volume
     LDA #1 : STA snd_act
 .out RTS
 .quiet
