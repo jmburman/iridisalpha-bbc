@@ -113,6 +113,14 @@ def main():
     s += eq('bp_imgdata', [b for im in images for b in im], 6)
     s += eq('bp_masks', [b for m in masks for b in m], 6)
     s += eq('bp_img_mask', mask_of)
+    l0, l1 = [], []
+    for n, im in enumerate(images):
+        m = masks[mask_of[n]]
+        rows = [l for l in range(21) if any(im[l * 6 + c] or m[l * 6 + c] != 255 for c in range(6))]
+        l0.append(rows[0] if rows else 0)
+        l1.append(rows[-1] if rows else 0)
+    s += eq('bp_l0', l0)
+    s += eq('bp_l1', l1)
     open(out.replace('_data', '_const'), 'w').write('BP_NIMG = %d\nBP_NMASK = %d\n' % (len(images), len(masks)))
     face_cols = table(lines, 'fBCBE')[:8]
     s += eq('bp_face_cols', face_cols)

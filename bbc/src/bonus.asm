@@ -134,25 +134,32 @@ KEY_ESC   = &70
     JSR bp_palette
     JSR bp_gen_map
     JSR bp_render_panel
-    JSR bp_panel_put
     JSR bp_ev_on
+    LDA #1 : STA elapsed
 .frame
-.w  LDA VSYNCS : CMP lastv : BEQ w
-    SEC : SBC lastv : CMP #4 : BCC ok : LDA #4
+    JSR bp_frame
+.w      LDA VSYNCS : SEC : SBC lastv : CMP #2 : BCC w
+    CMP #4 : BCC ok : LDA #4
 .ok STA elapsed
     LDA VSYNCS : STA lastv
-    JSR bp_frame
+    JSR bp_flip
     LDA collisions : BMI lost
     LDA bp_fin : BNE won
     LDA #KEY_ESC : JSR key_down : BEQ frame
-    JSR bp_ev_off
+    JSR bp_ev_off : JSR bp_acc_reset
     JMP bp_quiet
 .lost
-    JSR bp_ev_off : JSR bp_quiet
+    JSR bp_ev_off : JSR bp_acc_reset : JSR bp_quiet
     JMP bp_sorry
 .won
-    JSR bp_ev_off : JSR bp_quiet
+    JSR bp_ev_off : JSR bp_acc_reset : JSR bp_quiet
     JMP bp_bounty
+}
+\ the CPU and the display bbuf on the main screen memory
+.bp_acc_reset
+{
+    SEI : LDA &FE34 : AND #&FA : STA &FE34 : CLI
+    RTS
 }
 .vdu_play
     EQUB 22, 2
@@ -255,7 +262,16 @@ KEY_ESC   = &70
     LDX #&50 : LDY #0 : TYA
 .c1 STA (dst),Y : INY : BNE c1
     INC dst + 1 : DEX : BNE c1
+    LDA #1 : STA bbuf : STA bp_x
+    JSR bp_select                       \ the shadow screen too
+    LDA #LO(SCRN) : STA dst : LDA #HI(SCRN) : STA dst + 1
+    LDX #&50 : LDY #0 : TYA
+.c2 STA (dst),Y : INY : BNE c2
+    INC dst + 1 : DEX : BNE c2
+    LDA #0 : STA hb_top : STA hb_top + 1
+    LDA #1 : STA pdirty : STA pdirty + 1
     RTS
+.bp_x EQUB 0
 }
 
 \ Pseudo-random byte (the C64 reads ROM bytes; any good source will do)
@@ -325,20 +341,21 @@ KEY_ESC   = &70
 .ch
     LDY tmp : LDA (mp),Y
     SEC : SBC #&40 : BCC blank
-    STA src : LDA #0 : STA src + 1
-    ASL src : ROL src + 1 : ASL src : ROL src + 1
-    ASL src : ROL src + 1 : ASL src : ROL src + 1
-    LDA src : CLC : ADC #LO(bp_tiles) : STA src
-    LDA src + 1 : ADC #HI(bp_tiles) : STA src + 1
-    LDY #15
-.cp LDA (src),Y : STA (dst),Y : DEY : BPL cp
-    BMI nx
+    PHA : AND #15 : ASL A : ASL A : ASL A : ASL A : STA src
+    PLA : LSR A : LSR A : LSR A : LSR A : CLC : ADC #HI(bp_tiles) : STA src + 1
+    LDY #0
+FOR u, 0, 14
+    LDA (src),Y : STA (dst),Y : INY
+NEXT
+    LDA (src),Y : STA (dst),Y
+    JMP nx
 .blank
     LDA #0 : LDY #15
 .bk STA (dst),Y : DEY : BPL bk
 .nx
     LDA dst : CLC : ADC #16 : STA dst : BCC nc : INC dst + 1
-.nc INC tmp : LDA tmp : CMP #40 : BNE ch
+.nc INC tmp : LDA tmp : CMP #40 : BEQ done : JMP ch
+.done
     RTS
 }
 
@@ -387,7 +404,6 @@ KEY_ESC   = &70
 {
     LDX off_up : LDA mapdef,X
     LDX top : JSR bp_make_row
-    LDX top : JSR bp_draw_row
     LDA sl : BNE no
     INC off_up : INC off_down
 .no RTS
@@ -399,7 +415,6 @@ KEY_ESC   = &70
     LDX off_down : LDA mapdef,X
     PHA : LDA top : CLC : ADC #18 : AND #31 : STA bot : TAX : PLA
     JSR bp_make_row
-    LDX bot : JSR bp_draw_row
     LDA sl : BEQ done
     DEC off_down : DEC off_up
     LDA off_down : CMP #&FF : BNE done
@@ -411,25 +426,15 @@ KEY_ESC   = &70
 \ The content moves down a row
 .bp_scroll_up
 {
-    JSR bp_erase_drawn
     LDA top : SEC : SBC #1 : AND #31 : STA top
-    JSR bp_fill_top
-    LDA top : CLC : ADC #(PANEL_ROW + 3) : AND #31 : JSR bp_panel_clear
-    JSR bp_panel_put
-    LDA top : CLC : ADC #19 : AND #31 : TAX
-    JMP bp_blank_row
+    JMP bp_fill_top
 }
 
 \ The content moves up a row
 .bp_scroll_down
 {
-    JSR bp_erase_drawn
     LDA top : CLC : ADC #1 : AND #31 : STA top
-    JSR bp_fill_bottom
-    LDA top : CLC : ADC #(PANEL_ROW - 1) : AND #31 : JSR bp_panel_clear
-    JSR bp_panel_put
-    LDA top : SEC : SBC #1 : AND #31 : TAX
-    JMP bp_blank_row
+    JMP bp_fill_bottom
 }
 
 \ BonusPhase_HandleScroll
@@ -868,8 +873,8 @@ KEY_ESC   = &70
     LDA #2 : JSR bp_sound
     LDX collisions : LDA #2 : STA face_shape,X
     DEC collisions
-    JSR bp_render_panel
-    JMP bp_panel_put
+    LDA #1 : STA pdirty : STA pdirty + 1
+    JMP bp_render_panel
 }
 
 \ A = 0 thud, 1 bounce, 2 hit: a short noise burst on the sound chip
@@ -1275,15 +1280,20 @@ GILBY_Y   = 78                  \ top line of Gilby in the window (sprite y $80 
 .o_x     SKIP NOBJ              \ byte column
 .o_y     SKIP NOBJ              \ window line of the top
 .o_img   SKIP NOBJ              \ picture
-.s_on    SKIP NOBJ              \ drawn now
-.s_x     SKIP NOBJ
-.s_y     SKIP NOBJ
-.s_img   SKIP NOBJ
-.s_top   SKIP NOBJ              \ the window's top row when drawn
+.s_on    SKIP NOBJ * 2          \ drawn now (two sets: one for each screen buffer)
+.s_x     SKIP NOBJ * 2
+.s_y     SKIP NOBJ * 2
+.s_img   SKIP NOBJ * 2
+.s_top   SKIP NOBJ * 2          \ the window's top row when drawn
+.sb      EQUB 0                 \ 0 or NOBJ: the bbuf buffer's set
+.si      EQUB 0
+.bbuf    EQUB 1                 \ the buffer the CPU draws into (0 main, 1 shadow)
+.hb_top  EQUB 0, 0              \ the top row each buffer has been brought up to
+.pdirty  EQUB 1, 1              \ the faces need drawing in this buffer
 .ob      EQUB 0
 
-.sv_lo FOR o, 0, NOBJ - 1 : EQUB LO(SAVEBASE + o * SPR_SIZE) : NEXT
-.sv_hi FOR o, 0, NOBJ - 1 : EQUB HI(SAVEBASE + o * SPR_SIZE) : NEXT
+.sv_lo FOR o, 0, NOBJ * 2 - 1 : EQUB LO(SAVEBASE + o * SPR_SIZE) : NEXT
+.sv_hi FOR o, 0, NOBJ * 2 - 1 : EQUB HI(SAVEBASE + o * SPR_SIZE) : NEXT
 .img_dlo FOR k, 0, BP_NIMG - 1 : EQUB LO(bp_imgdata + k * SPR_SIZE) : NEXT
 .img_dhi FOR k, 0, BP_NIMG - 1 : EQUB HI(bp_imgdata + k * SPR_SIZE) : NEXT
 .msk_lo FOR k, 0, BP_NMASK - 1 : EQUB LO(bp_masks + k * SPR_SIZE) : NEXT
@@ -1317,78 +1327,151 @@ GILBY_Y   = 78                  \ top line of Gilby in the window (sprite y $80 
     RTS
 }
 
-\ X = object: draw it, keeping what is under it
+\ X = object: draw it, keeping what is under it. The picture is cut into
+\ pieces that lie in one character row each; every piece patches the
+\ unrolled line code below with the row's screen addresses.
+.yy EQUB 0
+.wl EQUB 0
+.rem EQUB 0
+.segn EQUB 0
+.seg_x EQUB 0
+
+\ dst = the address of byte column 0 of the sprite on this window line's
+\ character row (the line within it comes from X)
+.bp_row_base
+{
+    LDA wl : LSR A : LSR A : LSR A : CLC : ADC top : AND #31 : TAX
+    LDA rowlo,X : CLC : ADC sp_xoff : STA dst
+    LDA rowhi,X : ADC sp_xoff + 1 : STA dst + 1
+    RTS
+}
+
+\ A = lines wanted in this piece: the lines left in the character row, at most
+.bp_seg_len
+{
+    LDA wl : AND #7 : STA seg_x
+    EOR #7 : CLC : ADC #1
+    CMP rem : BCC ok
+    LDA rem
+.ok STA segn
+    LDA rem : SEC : SBC segn : STA rem
+    LDA wl : CLC : ADC segn : STA wl
+    RTS
+}
+
 .bp_draw_obj
 {
     STX ob
-    LDA o_x,X : STA s_x,X : JSR bp_set_xoff
-    LDX ob
-    LDA top : STA s_top,X
-    LDA o_y,X : STA s_y,X
-    LDA o_img,X : STA s_img,X : TAY
+    TXA : CLC : ADC sb : STA si
+    LDX ob : LDY si
+    LDA o_x,X : STA s_x,Y : JSR bp_set_xoff
+    LDX ob : LDY si
+    LDA top : STA s_top,Y
+    LDA o_y,X : STA s_y,Y
+    LDA o_img,X : STA s_img,Y : TAY
+    JSR bp_crop
     LDA img_dlo,Y : STA gd : LDA img_dhi,Y : STA gd + 1
     LDA bp_img_mask,Y : TAY
     LDA msk_lo,Y : STA gm : LDA msk_hi,Y : STA gm + 1
-    LDA sv_lo,X : STA sv : LDA sv_hi,X : STA sv + 1
-    LDA #1 : STA s_on,X
-    LDY #0 : LDA #0 : STA li
-.line
-    LDX ob
-    LDA li : CLC : ADC o_y,X : JSR bp_line_addr
-    LDA dst : STA rd + 1 : STA wr + 1
-    LDA dst + 1 : STA rd + 2 : STA wr + 2
-    LDX #0
-.bl
-.rd LDA &FFFF,X
-    STA (sv),Y
-    AND (gm),Y
-    ORA (gd),Y
-.wr STA &FFFF,X
-    INY
-    TXA : CLC : ADC #8 : TAX
-    CPX #(SPR_BYTES * 8) : BNE bl
-    INC li : LDA li : CMP #SPR_LINES : BNE line
+    LDY si
+    LDA sv_lo,Y : STA sv : LDA sv_hi,Y : STA sv + 1
+    LDA #1 : STA s_on,Y
+.seg
+    JSR bp_row_base
+    JSR bp_patch_draw
+    JSR bp_seg_len
+    LDX seg_x : LDY yy
+    JSR dl_line
+    STY yy
+    LDA rem : BNE seg
     RTS
 }
 
-\ X = object: put back what it covered (the window has not moved since)
+\ Y = picture: wl = its first used line, rem = lines used, yy = their data index
+\ bp_crop takes the window line from o_y,X, bp_crop2 from A
+.bp_crop
+    LDA o_y,X
+.bp_crop2
+    CLC : ADC bp_l0,Y : STA wl
+    LDA bp_l1,Y : SEC : SBC bp_l0,Y : CLC : ADC #1 : STA rem
+    LDA bp_l0,Y : ASL A : STA tmp : ASL A : CLC : ADC tmp : STA yy
+    RTS
+
+.bp_patch_draw
+{
+    LDX #0
+.lp
+    LDA dst : STA dl_units + 1,X : STA dl_units + 10,X
+    LDA dst + 1 : STA dl_units + 2,X : STA dl_units + 11,X
+    LDA dst : CLC : ADC #8 : STA dst : BCC nc : INC dst + 1
+.nc TXA : CLC : ADC #13 : TAX : CPX #(13 * SPR_BYTES) : BNE lp
+    RTS
+}
+
+\ segn lines of 6 bytes: X = line in the character row, Y = data index
+.dl_line
+.dl_units
+FOR uc, 0, SPR_BYTES - 1
+    LDA &FFFF,X : STA (sv),Y : AND (gm),Y : ORA (gd),Y : STA &FFFF,X : INY
+NEXT
+    INX : DEC segn : BNE dl_line
+    RTS
+
+\ X = object: put back what it covered in this buffer
 .bp_erase_obj
 {
     STX ob
-    LDA #0 : STA s_on,X
-    LDA s_x,X : JSR bp_set_xoff
-    LDX ob
-    LDA sv_lo,X : STA sv : LDA sv_hi,X : STA sv + 1
-    LDY #0 : LDA #0 : STA li
-.line
-    LDX ob
-    LDA li : CLC : ADC s_y,X : JSR bp_line_addr
-    LDA dst : STA wr + 1
-    LDA dst + 1 : STA wr + 2
-    LDX #0
-.bl
-    LDA (sv),Y
-.wr STA &FFFF,X
-    INY
-    TXA : CLC : ADC #8 : TAX
-    CPX #(SPR_BYTES * 8) : BNE bl
-    INC li : LDA li : CMP #SPR_LINES : BNE line
+    TXA : CLC : ADC sb : STA si : TAY
+    LDA #0 : STA s_on,Y
+    LDA s_x,Y : JSR bp_set_xoff
+    LDY si
+    LDA sv_lo,Y : STA sv : LDA sv_hi,Y : STA sv + 1
+    LDA s_y,Y : STA tmp2 : LDA s_img,Y : TAY
+    LDA tmp2 : JSR bp_crop2
+.seg
+    JSR bp_row_base
+    JSR bp_patch_erase
+    JSR bp_seg_len
+    LDX seg_x : LDY yy
+    JSR el_line
+    STY yy
+    LDA rem : BNE seg
     RTS
 }
 
-\ bp_line_addr works from `top`, and the erase must use the window the
-\ sprite was drawn in
+.bp_patch_erase
+{
+    LDX #0
+.lp
+    LDA dst : STA el_units + 3,X
+    LDA dst + 1 : STA el_units + 4,X
+    LDA dst : CLC : ADC #8 : STA dst : BCC nc : INC dst + 1
+.nc INX : INX : INX : INX : INX : INX : CPX #(6 * SPR_BYTES) : BNE lp
+    RTS
+}
+
+.el_line
+.el_units
+FOR uc, 0, SPR_BYTES - 1
+    LDA (sv),Y : STA &FFFF,X : INY
+NEXT
+    INX : DEC segn : BNE el_line
+    RTS
+
+
+\ if anything changed (a picture, or the window) every picture comes off
+\ (last drawn first) and they all go on again
 .bp_erase_all
 {
-    \ if any picture changed, all of them come off (last drawn first) and go on again
+    LDX bbuf : LDA top : CMP hb_top,X : BNE chg
     LDX #NOBJ - 1
 .chk
-    LDA s_on,X : BEQ off
+    TXA : CLC : ADC sb : TAY
+    LDA s_on,Y : BEQ off
     LDA o_on,X : BEQ chg
-    LDA o_x,X : CMP s_x,X : BNE chg
-    LDA o_y,X : CMP s_y,X : BNE chg
-    LDA o_img,X : CMP s_img,X : BNE chg
-    LDA top : CMP s_top,X : BNE chg
+    LDA o_x,X : CMP s_x,Y : BNE chg
+    LDA o_y,X : CMP s_y,Y : BNE chg
+    LDA o_img,X : CMP s_img,Y : BNE chg
     BEQ nx
 .off
     LDA o_on,X : BNE chg
@@ -1397,14 +1480,15 @@ GILBY_Y   = 78                  \ top line of Gilby in the window (sprite y $80 
 .chg
     JMP bp_erase_drawn
 }
-\ every drawn picture off again (the scroll rewrites rows under them, so it calls this too)
+
 .bp_erase_drawn
 {
     LDA top : PHA
     LDX #NOBJ - 1
 .lp
-    LDA s_on,X : BEQ n2
-    LDA s_top,X : STA top
+    TXA : CLC : ADC sb : TAY
+    LDA s_on,Y : BEQ n2
+    LDA s_top,Y : STA top
     STX ob2 : JSR bp_erase_obj : LDX ob2
 .n2 DEX : BPL lp
     PLA : STA top
@@ -1416,8 +1500,9 @@ GILBY_Y   = 78                  \ top line of Gilby in the window (sprite y $80 
 {
     LDX #0
 .lp
+    TXA : CLC : ADC sb : TAY
     LDA o_on,X : BEQ nx
-    LDA s_on,X : BNE nx
+    LDA s_on,Y : BNE nx
     STX ob2 : JSR bp_draw_obj : LDX ob2
 .nx
     INX : CPX #NOBJ : BNE lp
@@ -1518,6 +1603,77 @@ PANEL_ROW = 22                  \ window row of the first strip
 \ ---------------------------------------------------------------
 \ One frame (the C64's raster interrupt handler)
 \ ---------------------------------------------------------------
+\ Bring the bbuf buffer's rows and faces up to the window the game is at now
+.bp_sync
+{
+    LDX bbuf : LDA hb_top,X : STA oldt
+    LDA top : SEC : SBC oldt : AND #31 : STA sy_d
+    BEQ same
+    JMP moved
+.same
+    LDA pdirty,X : BEQ nope
+    JMP put
+.nope RTS
+.moved
+    LDA sy_d : CMP #16 : BCS up
+    \ the content moved up sy_d rows: the first rows of the old faces go black
+    CMP #3 : BCC dm : LDA #3
+.dm TAX : LDA #PANEL_ROW : JSR clrn
+    LDA #0 : STA sy_k
+.dn LDA oldt : CLC : ADC #19 : CLC : ADC sy_k : AND #31 : TAX : JSR bp_draw_row
+    INC sy_k : LDA sy_k : CMP sy_d : BNE dn
+    JMP put
+.up
+    \ the content moved down sy_e rows: sy_e new rows at the top, sy_e rows blanked below
+    LDA #32 : SEC : SBC sy_d : STA sy_e
+    CMP #3 : BCC um : LDA #3
+.um STA tmp3 : TAX
+    LDA #3 : SEC : SBC tmp3 : CLC : ADC #PANEL_ROW : JSR clrn
+    LDA #0 : STA sy_k
+.u1 LDA top : CLC : ADC sy_k : AND #31 : TAX : JSR bp_draw_row
+    LDA top : CLC : ADC #19 : CLC : ADC sy_k : AND #31 : TAX : JSR bp_blank_row
+    INC sy_k : LDA sy_k : CMP sy_e : BNE u1
+.put
+    JSR bp_panel_put
+    LDX bbuf : LDA top : STA hb_top,X : LDA #0 : STA pdirty,X
+.out RTS
+\ black the three face rows of the old window
+.clrn
+    CLC : ADC oldt : AND #31 : STA tmp3
+    STX sy_k
+.c1 LDA tmp3 : JSR bp_panel_clear
+    INC tmp3 : LDA tmp3 : AND #31 : STA tmp3
+    DEC sy_k : BNE c1
+    RTS
+.oldt EQUB 0
+.sy_d EQUB 0
+.sy_e EQUB 0
+.sy_k EQUB 0
+.tmp3 EQUB 0
+}
+
+\ Just after a vsync: show the buffer just drawn (its window start and the
+\ shadow/main switch together), and draw into the other
+.bp_flip
+{
+    LDX top
+    LDA #12 : STA &FE00 : LDA crtc_hi,X : STA &FE01
+    LDA #13 : STA &FE00 : LDA crtc_lo,X : STA &FE01
+    LDA bbuf : EOR #1 : STA bbuf
+    JMP bp_select
+}
+
+.bp_select
+{
+    SEI
+    LDA &FE34 : AND #&FA
+    LDX bbuf : ORA bits,X
+    STA &FE34
+    CLI
+    RTS
+.bits EQUB 1, 4                 \ bbuf 0: CPU main, show shadow; bbuf 1: CPU shadow, show main
+}
+
 .bp_frame
 {
     INC &0BFC
@@ -1532,15 +1688,16 @@ PANEL_ROW = 22                  \ window row of the first strip
     JSR bp_hitcheck
     JSR bp_enemy
     JSR bp_bullets
-    DEC nlog : BNE lg
+    DEC nlog : BEQ lgd
+    JMP lg
+.lgd
     JSR bp_sound_tick
     JSR bp_place
+    LDX bbuf : LDA sbase,X : STA sb
     JSR bp_erase_all
-    JSR bp_draw_all
-    LDX top
-    LDA #12 : STA &FE00 : LDA crtc_hi,X : STA &FE01
-    LDA #13 : STA &FE00 : LDA crtc_lo,X : STA &FE01
-    RTS
+    JSR bp_sync
+    JMP bp_draw_all
+.sbase EQUB 0, NOBJ
 .nlog EQUB 0
 }
 .elapsed EQUB 1
@@ -1580,6 +1737,7 @@ VSYNCS = &0BFB
 
 }
 
+ALIGN 256
 INCLUDE "build/bonus_data.asm"
 .bonus_end
 SAVE "BONUS", &8000, bonus_end
