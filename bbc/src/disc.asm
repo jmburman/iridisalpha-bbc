@@ -18,6 +18,7 @@ INCLUDE "bbc/src/hazel.asm"
 INCLUDE "bbc/src/titlex.asm"
 INCLUDE "bbc/src/hiscore.asm"
 INCLUDE "bbc/src/bonus.asm"
+INCLUDE "bbc/src/breakout.asm"
 PUTFILE "build/planet1.bin", "PLANET1", &8000
 PUTFILE "build/loading.bin", "LOADING", &3000
 PUTFILE "build/title2.bin", "TITLE2", &3000

@@ -97,14 +97,22 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
 }
 \ The bonus phase (bonus.asm): load it into bank 5, switch to it. The code
 \ that switches banks runs from main RAM (TRAMP).
+.flow_breakout
+    LDA #1 : STA bonus_kind
+    JMP flow_bonus_go
 .flow_bonus
+    LDA #0 : STA bonus_kind
+.flow_bonus_go
 {
     LDX #&FF : TXS
     LDA enhanced : STA &0BFA                \ the bonus phase draws its enhanced version (before split_stop pages HAZEL out)
     JSR split_stop
     LDA IRQ1V : STA bonus_irq : LDA IRQ1V + 1 : STA bonus_irq + 1   \ the MOS's, for the way back
     JSR text_mode
-    LDX #LO(cmd) : LDY #HI(cmd) : JSR OSCLI
+    LDX #LO(cmd) : LDY #HI(cmd)
+    LDA bonus_kind : BEQ go
+    LDX #LO(cmd2) : LDY #HI(cmd2)
+.go JSR OSCLI
     LDX #tr_end - tr
 .cp LDA tr,X : STA &0900,X
     DEX : BPL cp
@@ -114,10 +122,12 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     JMP &8000
 .tr_end
 .cmd EQUS "SRLOAD BONUS 8000 5 Q", 13
+.cmd2 EQUS "SRLOAD BRKOUT 8000 5 Q", 13
 }
 
 \ The bonus phase is over (bonus.asm): the same planet again, then play on
 .bonus_irq EQUW 0
+.bonus_kind EQUB 0
 .flow_bonus_done
     LDA bonus_irq : STA split_old_irq1v         \ (the bonus phase has trashed main RAM)
     LDA bonus_irq + 1 : STA split_old_irq1v + 1
@@ -138,11 +148,16 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     LDA bonusPhaseEarned : BEQ nobp
     LDA gilbyHasJustDied : ORA levelRestartInProgress : BNE nobp
     LDA #0 : STA bonusPhaseEarned
+    LDA enhanced : BNE brk
     JMP flow_bonus
+.brk JMP flow_breakout
 .nobp
     LDA cheat : BEQ nob
-    LDA #&64 : JSR key_down : BEQ nob       \ B (with a cheat on): the bonus phase
+    LDA #&64 : JSR key_down : BEQ nok       \ B (with a cheat on): the bonus phase
     JMP flow_bonus
+.nok
+    LDA #&46 : JSR key_down : BEQ nob       \ K: Breakout
+    JMP flow_breakout
 .nob
     LDA #&71 : JSR key_down : BEQ out
     LDA #&9F : JSR sn_write

@@ -395,6 +395,9 @@ FOR u, 0, 14
     STA (dst),Y : DEY
 NEXT
     STA (dst),Y
+    CPX #0 : BNE nd
+    LDA #&01 : LDY #14 : STA (dst),Y     \ the floor: a dot on each tile's last line
+.nd
     LDA dst : CLC : ADC #16 : STA dst : BCC nc : INC dst + 1
 .nc INC tmp : LDA tmp : CMP #40 : BEQ done : JMP ch
 .done
