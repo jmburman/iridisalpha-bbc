@@ -31,7 +31,10 @@ gd     = &79            \ 2: sprite pixels
 gm     = &7B            \ 2: sprite masks
 sv     = &7D            \ 2: saved background
 zsave  = &0B00          \ the zero page &70-&8F is kept here
-mirror = &0400          \ 32 rows x 40 chars (&0400-&08FF): what the C64 keeps in screen RAM
+mirror = &1E00          \ 32 rows x 40 chars (&1E00-&22FF): what the C64 keeps in screen RAM.
+                        \ Not &0400: &0800-&08FF is the MOS sound workspace, and the MOS still runs
+                        \ (it played the mirror as notes and wrote into its bottom rows). SLICE is
+                        \ reloaded after the bonus phase, so this is free.
 mapdef = &0C00          \ the map definition, 256 bytes (bonusPhaseMapDefinition)
 SCRN   = &3000
 BOUNTY = &0BF0                 \ 7 digits of the bonus bounty, kept from one bonus phase to the next

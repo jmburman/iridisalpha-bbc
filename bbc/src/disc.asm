@@ -22,4 +22,6 @@ INCLUDE "bbc/src/breakout.asm"
 PUTFILE "build/planet1.bin", "PLANET1", &8000
 PUTFILE "build/loading.bin", "LOADING", &3000
 PUTFILE "build/title2.bin", "TITLE2", &3000
-PUTTEXT "build/boot.txt", "!BOOT", 0
+CLEAR &0900, &0C00
+INCLUDE "bbc/src/bload.asm"
+PUTTEXT "build/boot_disc.txt", "!BOOT", 0
