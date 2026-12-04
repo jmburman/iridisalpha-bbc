@@ -465,59 +465,40 @@ NEXT
 .d  RTS
 }
 
-\ BP_CheckInput
+\ Simplified controls (not the C64's momentum pushes): Z / X left / right,
+\ @ up, / down move Gilby straight away and he coasts to a stop; RETURN fires
+\ the way he last moved.
+KEY_RET = &49
+.lastjoy EQUB &FE
 .bp_input
 {
     LDA grace : BEQ go
     RTS
 .go
-    DEC in_timer : BEQ run
-    RTS
-.run
-    LDA #2 : STA in_timer
     JSR bp_read_keys
-    LDA joy : AND #15 : CMP #15 : BNE dirx
-    RTS
-.dirx
-    \ (the C64 lets a push through every fourth time: BP_RecordJoystickInput)
-    DEC bul_timer : BEQ proceed
-    RTS
-.proceed
-    LDA #4 : STA bul_timer
-    LDA #&10 : STA decay
-    JSR bp_spawn
+    LDA joy : AND #15 : CMP #15 : BEQ fire
+    LDA joy : STA lastjoy
+    LDA #4 : STA decay
     LDX #8 : LDA joy : AND #15
 .f  CMP dirs,X : BEQ got
     DEX : BNE f
 .got
     LDA frames,X : STA g_frame
-    LDA joy : AND #1 : BNE chkdown
-    LDA speed : PHA : SEC : SBC #2 : STA speed
-    CMP #&F8 : BEQ rev1 : CMP #&F7 : BNE pop
-.rev1
-    PLA : STA speed : JMP horiz
-.chkdown
-    LDA joy : AND #2 : BNE horiz
-    LDA speed : PHA : CLC : ADC #2 : STA speed
-    CMP #8 : BEQ rev2 : CMP #9 : BNE pop
-.rev2
-    PLA : STA speed : JMP horiz
-.pop
-    PLA
-.horiz
-    LDA joy : AND #4 : BNE chkright
-    LDA mvx : PHA : CLC : ADC #2 : STA mvx
-    CMP #8 : BEQ rev3 : CMP #9 : BNE pop2
-.rev3
-    PLA : STA mvx : RTS
-.chkright
-    LDA joy : AND #8 : BNE out
-    LDA mvx : PHA : SEC : SBC #2 : STA mvx
-    CMP #&F8 : BEQ rev4 : CMP #&F7 : BNE pop2
-.rev4
-    PLA : STA mvx : RTS
-.pop2
-    PLA
+    LDA joy : AND #1 : BNE cd
+    LDA #4 : STA speed : BNE hz
+.cd LDA joy : AND #2 : BNE hz
+    LDA #&FC : STA speed
+.hz LDA joy : AND #4 : BNE cr
+    LDA #&FD : STA mvx : BNE fire
+.cr LDA joy : AND #8 : BNE fire
+    LDA #3 : STA mvx
+.fire
+    LDA bul_timer : BEQ chk
+    DEC bul_timer : RTS
+.chk
+    LDA #KEY_RET : JSR key_down : BEQ out
+    LDA #6 : STA bul_timer
+    JSR bp_spawn
 .out
     RTS
 .dirs   EQUB 0, &0E, &06, &07, &05, &0D, &09, &0B, &0A
@@ -1164,13 +1145,13 @@ NEXT
     LDA #&70 : STA bl_y,X
     LDA #&10 : STA bl_t,X
     LDA #0 : STA bl_vy,X : STA bl_vx,X
-    LDA joy : AND #1 : BNE nd
+    LDA lastjoy : AND #1 : BNE nd
     LDA #&FD : STA bl_vy,X : BNE hz
-.nd LDA joy : AND #2 : BNE hz
+.nd LDA lastjoy : AND #2 : BNE hz
     LDA #3 : STA bl_vy,X
-.hz LDA joy : AND #4 : BNE nr
+.hz LDA lastjoy : AND #4 : BNE nr
     LDA #&FD : STA bl_vx,X : RTS
-.nr LDA joy : AND #8 : BNE out
+.nr LDA lastjoy : AND #8 : BNE out
     LDA #3 : STA bl_vx,X
 .out RTS
 }

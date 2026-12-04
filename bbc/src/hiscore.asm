@@ -200,9 +200,9 @@ nkeys = P% - keyascii
 {
     STA hs_e
     JSR entry_pos
-    LDA #&FF
-    LDX hs_e : CPX hs_hot : BNE c
-    LDA #&0F
+    LDX hs_e : LDA hs_e : AND #1 : TAY : LDA hs_cols,Y
+    CPX hs_hot : BNE c
+    LDA #&FF                    \ the new entry stands out in white
 .c  STA pmask
     LDX hs_row : LDY hs_col : JSR txt_pos
     LDX hs_e : LDA addr_hi,X : PHA : LDA addr_lo,X : TAX : PLA
@@ -224,8 +224,13 @@ nkeys = P% - keyascii
     LDA #LO(hs_name) : LDX #HI(hs_name) : LDY #4 : JMP txt_str
 }
 
+.hs_cols EQUB &F0, &0F        \ yellow, red (logical 2, 1)
+.hs_pal  EQUB 19, 1, 1, 0, 0, 0, 19, 2, 3, 0, 0, 0, 19, 3, 7, 0, 0, 0
 .draw_all
 {
+    LDX #0
+.pl LDA hs_pal,X : JSR OSWRCH
+    INX : CPX #18 : BNE pl
     LDA #12 : JSR OSWRCH
     LDX #1 : LDY #0 : JSR txt_pos
     LDA #LO(hs_l1) : LDX #HI(hs_l1) : LDY #40 : JSR txt_white

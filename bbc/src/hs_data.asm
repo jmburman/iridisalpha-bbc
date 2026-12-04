@@ -86,13 +86,23 @@ HS_BUF = &0900                              \ spare main RAM while no ship is dr
 \ After GAME OVER: enter a name if the score is good enough, save the
 \ table to the disc, then the title
 .hs_game_over
+    JSR hs_quiet
     JSR hs_load
     JSR HS_OVER
     JSR hs_save
     JMP flow_start
 
+\ the sound chip off (the title tune's last note would hold)
+.hs_quiet
+    LDX #3
+.q  LDA q_tab,X : JSR sn_write
+    DEX : BPL q
+    RTS
+.q_tab EQUB &9F, &BF, &DF, &FF
+
 \ Between the title and the attract mode: show the table
 .hs_attract
+    JSR hs_quiet
     JSR hs_load
     JSR HS_SHOW
     JMP flow_attract
