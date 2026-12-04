@@ -579,7 +579,8 @@ KEY_RET = &49
     PLA
     JMP wall
 .ok
-    PLA : AND #15 : BEQ b1
+    PLA : JMP b2                \ (the tiles' pushes are off: they fought the keys)
+    AND #15 : BEQ b1
     AND #8 : BNE b0
     INC speed : INC speed
 .b0
@@ -807,11 +808,11 @@ KEY_RET = &49
 .bp_react
 {
     CMP #&20 : BNE n21
-    LDA mvx : BEQ s1 : BMI m1 : LDA #&F9 : BNE s1
-.m1 LDA #7
+    LDA mvx : BEQ s1 : BMI m1 : LDA #&FD : BNE s1
+.m1 LDA #3
 .s1 STA mvx
-    LDA speed : BEQ s2 : BMI m2 : LDA #&F9 : BNE s2
-.m2 LDA #7
+    LDA speed : BEQ s2 : BMI m2 : LDA #&FD : BNE s2
+.m2 LDA #3
 .s2 STA speed
     LDA #0 : JMP bp_sound
 .n21
@@ -824,6 +825,8 @@ KEY_RET = &49
     CMP #&22 : BNE n23
     LDA #1 : STA bp_fin : RTS
 .n23
+    RTS                         \ (the conveyor tiles $23-$26 are off: they overrode the keys)
+.n23b
     CMP #&23 : BNE n24
     LDA #7 : STA speed : LDA #0 : JMP bp_sound
 .n24
