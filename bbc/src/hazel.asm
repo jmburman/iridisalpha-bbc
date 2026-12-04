@@ -98,6 +98,7 @@ ENTROPY_PASSES = 32
     EQUB &00, &00, &01, &01, &01, &01, &02, &02
     EQUB &02, &02, &02, &02, &02, &02, &03, &03
     EQUB &04, &04, &03, &02, &02, &01, &01, &01
+    EQUB &01, &01, &01, &01, &01, &01       \ (the C64's last six: Gilby's speed reaches 26 once the lower planet is awake)
     EQUB &01, &01, &01, &01, &01, &01
 .scoringRateToScoreMap EQUB &00, &01, &02, &04, &08
 .scoreColors EQUB BLUE, PURPLE, GREEN, YELLOW, WHITE

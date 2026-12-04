@@ -105,6 +105,15 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     LDA planet_pal3,X : STA pal_sets + PAL_GAME + 12
     STX topPlanetPointerIndex : STX bottomPlanetPointerIndex
     STX oldTopPlanetIndex : STX oldBottomPlanetIndex
+    \ the planets up to this one count as reached (the W cheat can jump
+    \ ahead). Shooting a warp gate counts the pointer up until it equals
+    \ currentTopPlanet; from past it, it ran on through 255 and the panel
+    \ showed levels and planet icons read from all over memory.
+    INX
+    CPX currentTopPlanet : BCC t_ok : STX currentTopPlanet
+.t_ok
+    CPX currentBottomPlanet : BCC b_ok : STX currentBottomPlanet
+.b_ok
     LDA warp_new : BEQ carry_on
     LDA #0 : STA warp_new
     LDA attractModeSelected : BEQ new
@@ -249,6 +258,12 @@ ASSERT wcopy_end - wcopy <= &40
 \ stops until F1 is pressed again; the sound chip is silenced meanwhile.
 .pause_check
 {
+    \ every level of every planet done (CheckProgressInPlanet): the C64
+    \ shows its new bonus at the next restart; here at once
+    LDA bonusAwarded : BEQ nonew
+    LDA gilbyHasJustDied : ORA levelRestartInProgress : BNE nonew
+    JMP flow_newbonus
+.nonew
     LDA bonusPhaseEarned : BEQ nobp
     LDA gilbyHasJustDied : ORA levelRestartInProgress : BNE nobp
     LDA #0 : STA bonusPhaseEarned
@@ -260,6 +275,9 @@ ASSERT wcopy_end - wcopy <= &40
     LDA #&64 : JSR key_down : BEQ nok       \ B (with a cheat on): the bonus phase
     JMP flow_bonus
 .nok
+    LDA #&53 : JSR key_down : BEQ nog       \ G: the end of the game (the new bonus)
+    JMP flow_newbonus
+.nog
     LDA #&46 : JSR key_down : BEQ nob       \ K: Breakout
     JMP flow_breakout
 .nob
@@ -292,6 +310,88 @@ ASSERT wcopy_end - wcopy <= &40
     AND #&80
     RTS
 }
+\ The end of the game (the C64's StartTheGame with bonusAwarded set, and
+\ DisplayNewBonus). Once all ten planet halves reach level 20, eight Gilbies
+\ dance around "BONUS 10000" until SPACE. The bonus bounty gains its digit
+\ (the C64 counts up from the fourth of seven digits), bonusBountiesEarned
+\ goes up (energy drains faster, back to normal after 8 rounds) and every
+\ planet starts again from level 1. G (with a cheat on) comes straight here.
+NB_BOUNTY = &0BF0               \ the bonus phase's bounty digits (bonus.asm BOUNTY)
+.flow_newbonus
+{
+    LDX #&FF : TXS
+    JSR split_stop
+    JSR hs_quiet
+    LDX #0
+.v  LDA nb_vdu,X : JSR OSWRCH
+    INX : CPX #nb_vdu_end - nb_vdu : BNE v
+    \ the bounty: digits '0' if it was never set (no bonus phase played yet)
+    LDX #6
+.chk LDA NB_BOUNTY,X : CMP #&30 : BCC zero : CMP #&3A : BCS zero
+    DEX : BPL chk
+    BMI add
+.zero
+    LDX #6 : LDA #&30
+.z  STA NB_BOUNTY,X : DEX : BPL z
+.add
+    LDX #3
+.inc INC NB_BOUNTY,X : LDA NB_BOUNTY,X : CMP #&3A : BNE counted
+    LDA #&30 : STA NB_BOUNTY,X
+    DEX : BNE inc
+.counted
+    INC bonusBountiesEarned
+    LDA bonusBountiesEarned : AND #7 : STA bonusBountiesEarned
+    LDA #0 : STA bonusAwarded : STA nb_ix : STA nb_iy
+    LDA #224 : JSR nb_draw
+.frame
+    LDA #19 : JSR OSBYTE : LDA #19 : JSR OSBYTE : LDA #19 : JSR OSBYTE
+    LDA #32 : JSR nb_draw
+    INC nb_iy
+    LDA nb_iy : LSR A : BCS same
+    INC nb_ix
+.same
+    LDA #224 : JSR nb_draw
+    LDA #&62 : JSR key_down : BEQ frame \ SPACE
+.rel LDA #&62 : JSR key_down : BNE rel
+    JSR InitializePlanetProgressArrays
+    JSR MapPlanetProgressToLevelText
+    JMP flow_life
+}
+\ the eight Gilbies as text characters: A = 224 to draw them, 32 to rub out
+.nb_draw
+{
+    STA nb_ch
+    LDX #7
+.d  LDA #17 : JSR OSWRCH : LDA nb_col,X : JSR OSWRCH
+    LDA #31 : JSR OSWRCH
+    TXA : ASL A : ASL A : ASL A : ADC nb_ix : AND #63 : TAY
+    LDA nb_pos,Y : LSR A : LSR A : LSR A : JSR OSWRCH                  \ column 1-17
+    TXA : ASL A : ASL A : ASL A : ADC nb_iy : ADC #16 : AND #63 : TAY
+    LDA nb_pos,Y : LSR A : LSR A : LSR A
+    EOR #&FF : SEC : ADC #24 : JSR OSWRCH                              \ row 8-24
+    LDA nb_ch : JSR OSWRCH
+    DEX : BPL d
+    RTS
+}
+.nb_ch EQUB 0
+.nb_ix EQUB 0
+.nb_iy EQUB 0
+\ RED, LTRED, ORANGE, YELLOW, GREEN, LTBLUE, PURPLE, BLUE as MODE 2 colours
+.nb_col EQUB 1, 7, 3, 3, 2, 6, 5, 4      \ (no MODE 2 orange or light red: white for one)
+\ bonusGilbiesPositionArray (C64 line 5105)
+.nb_pos
+    EQUB &40,&46,&4C,&52,&58,&5E,&63,&68,&6D,&71,&75,&78,&7B,&7D,&7E,&7F
+    EQUB &80,&7F,&7E,&7D,&7B,&78,&75,&71,&6D,&68,&63,&5E,&58,&52,&4C,&46
+    EQUB &40,&39,&33,&2D,&27,&21,&1C,&17,&12,&0E,&0A,&07,&04,&02,&01,&00
+    EQUB &00,&00,&01,&02,&04,&07,&0A,&0E,&12,&17,&1C,&21,&27,&2D,&33,&39
+.nb_vdu
+    EQUB 22, 2, 20                          \ (20: the default palette back)
+    EQUB 23, 1, 0, 0, 0, 0, 0, 0, 0, 0
+    EQUB 23, 224, &38, &7C, &D6, &FF, &FF, &7E, &24, &66
+    EQUB 17, 3, 31, 4, 3
+    EQUS "BONUS 10000"
+.nb_vdu_end
+
 \ The planets' colours: C64 $D022 (logical 1), $D023 (2) and the surface
 \ colour (3) as BBC palette entries (backgroundColor1/2ForPlanets and
 \ surfaceColorsForPlanets, C64 lines 8167-8171)
@@ -309,4 +409,5 @@ INCLUDE "bbc/src/entry.asm"
 INCLUDE "build/sound_data2.asm"
 .warp_end
 PRINT "waves end at", ~warp_end
+ASSERT warp_end <= &C000
 \ASSERT
