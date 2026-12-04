@@ -196,14 +196,17 @@ KEY_ESC   = &70
     LDA cur_src : AND #7 : TAX
     JMP bp_set_scheme
 .pal_log EQUB &00, &10, &20, &30, &40, &50, &60, &70
-.pal_c64 EQUB 0, 7, 6, 2, 2, 8, 1, 0
+.pal_c64 EQUB 0, 7, 6, 2, 2, 1, 7, 3        \ sprites: red, Gilby white, bullet yellow, iBall cyan
 }
+
+\ the big areas of the tiles in calm colours, so the sprites stand out
+.dim EQUB 0, 1, 4, 0, 4, 5, 4, 0
 
 \ X = colour scheme 0-7 (BonusPhaseChangeColorScheme)
 .bp_set_scheme
 {
-    LDA bp_col1,X : AND #15 : TAY : LDA bbc_col,Y : EOR #7 : ORA #&10 : STA &FE21
-    LDA bp_col2,X : AND #15 : TAY : LDA bbc_col,Y : EOR #7 : ORA #&20 : STA &FE21
+    LDA bp_col1,X : AND #15 : TAY : LDA bbc_col,Y : TAY : LDA dim,Y : EOR #7 : ORA #&10 : STA &FE21
+    LDA bp_col2,X : AND #15 : TAY : LDA bbc_col,Y : TAY : LDA dim,Y : EOR #7 : ORA #&20 : STA &FE21
     LDA bp_col3,X : AND #7 : TAY : LDA bbc_col,Y : EOR #7 : ORA #&30 : STA &FE21
     RTS
 }
@@ -458,7 +461,11 @@ NEXT
 .bp_read_keys
 {
     LDA #&FF : STA joy
-    LDA #KEY_UP : JSR key_down : BEQ a : LDA joy : AND #&FE : STA joy
+    LDA #KEY_UP : JSR key_down : BNE up
+    LDA #&57 : JSR key_down : BNE up
+    LDA #&48 : JSR key_down : BNE up
+    LDA #&66 : JSR key_down : BEQ a
+.up LDA joy : AND #&FE : STA joy
 .a  LDA #KEY_DOWN : JSR key_down : BEQ b : LDA joy : AND #&FD : STA joy
 .b  LDA #KEY_LEFT : JSR key_down : BEQ c : LDA joy : AND #&FB : STA joy
 .c  LDA #KEY_RIGHT : JSR key_down : BEQ d : LDA joy : AND #&F7 : STA joy
