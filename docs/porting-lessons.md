@@ -74,6 +74,14 @@ first copies the loading screen into shadow RAM and shows it from there, then `*
 to `&3000` and copies it into its bank. Boot time in jsbeeb, from leaving the instruction pages
 to the title, dropped from 44.95 to 11.75 seconds.
 
+Two lessons from step20f, both found by Jools in BeebEm and then reproduced in jsbeeb. First,
+copy exactly the file's length. BLOAD first copied whole pages, so GAME (&8340, &14BF bytes)
+wrote 64 bytes of stale buffer over the start of SPRITES at &9800, and the attract mode hit a BRK
+in a broken sprite routine. Second, the bonus phase's vsync flip state (step v0.9) had been
+placed at &0BF0, on top of the 7-digit bounty kept at &0BF0-&0BF6, so the bounty screen printed
+control codes and the screen went black. A list of who owns each byte of pages &09-&0B would
+have caught both.
+
 ### 1c. Tearing (already fixed)
 
 The kit's rule (gotchas, section 7): "CRTC shape registers change in the interrupt that owns the

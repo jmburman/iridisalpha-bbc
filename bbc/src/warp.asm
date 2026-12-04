@@ -46,18 +46,17 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     JSR text_mode
     \ The message goes on the shadow screen, which stays on show while the
     \ files load into main RAM at &3000 (see wload)
-    LDA ACCCON : ORA #5 : STA ACCCON
-    LDA #0 : TAY
-    LDX #&50
-.clr STA &3000,Y : INY : BNE clr
-    INC clr + 2 : DEX : BNE clr
-    LDA #&30 : STA clr + 2
+    \ (CPU on shadow first, shown only once it is cleared and written:
+    \ shadow still holds the last game or bonus picture)
+    LDA ACCCON : ORA #4 : STA ACCCON
+    JSR wclr
     LDX #8 : LDY #11 : JSR txt_pos
     LDA #LO(txtWarping) : LDX #HI(txtWarping)
     LDY #17 : JSR txt_white
     LDX #8 : LDY #29 : JSR txt_pos
     LDA warp_to : CLC : ADC #&31 : JSR txt_char
-    LDA ACCCON : AND #&FB : STA ACCCON
+    LDA #19 : JSR OSBYTE                \ wait for vsync, then show it
+    LDA ACCCON : AND #&FB : ORA #1 : STA ACCCON
     LDX #wcopy_end - wcopy - 1
 .cpc LDA wcopy,X : STA WCOPY,X
     DEX : BPL cpc
@@ -73,6 +72,13 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     INC warp_i : INC warp_i
     JMP next
 .loaded
+    \ main RAM's screen holds the last file loaded: clear it before the
+    \ game shows it again
+    JSR wclr
+    LDA #19 : JSR OSBYTE                \ show it (black), then clear shadow too
+    LDA ACCCON : AND #&FE : ORA #4 : STA ACCCON
+    JSR wclr
+    LDA ACCCON : AND #&FB : STA ACCCON
     \ the wave records from the staging area into HAZEL's slot
     LDA ACCCON : ORA #8 : STA ACCCON
     LDX #0
@@ -107,6 +113,16 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     JSR MapPlanetProgressToLevelText
     JMP flow_life
 }
+\ clear &3000-&7FFF (main or shadow, as ACCCON has it)
+.wclr
+{
+    LDA #0 : TAY
+    LDX #&50
+.clr STA &3000,Y : INY : BNE clr
+    INC clr + 2 : DEX : BNE clr
+    LDA #&30 : STA clr + 2
+    RTS
+}
 \ X:A = a warp_cmds entry: bank, destination page, name or command, CR
 OSFILE = &FFDD
 WCOPY = &0900                   \ main RAM (up to &093F): the copy pages banks, so it cannot run from one
@@ -124,11 +140,8 @@ WCOPY = &0900                   \ main RAM (up to &093F): the copy pages banks, 
     LDX #LO(WNAME) : LDY #HI(WNAME) : JMP OSCLI
 .file
     LDA #5 : LDX #LO(wblk) : LDY #HI(wblk) : JSR OSFILE          \ its length
-    LDX wblk + 11
-    LDA wblk + 10 : BEQ whole
-    INX
-.whole
-    STX wpages
+    LDA wblk + 10 : STA WLO
+    LDA wblk + 11 : STA wpages
     LDA #0 : STA wblk + 2 : STA wblk + 6
     LDA #&30 : STA wblk + 3
     LDA #&FF : STA wblk + 4 : STA wblk + 5
@@ -139,23 +152,30 @@ WCOPY = &0900                   \ main RAM (up to &093F): the copy pages banks, 
 }
 wblk = &0940                    \ OSFILE's block and the name, beside WCOPY (main RAM)
 WNAME = &0960
+WLO = &0952                      \ the length's low byte, after wblk (main RAM)
 .wbank EQUB 0
 .wdest EQUB 0
 .wpages EQUB 0
-\ copied to WCOPY: X pages from &3000 to page Y of bank A, then bank 4 again
+\ copied to WCOPY: X pages and WLO bytes from &3000 to page Y of bank A,
+\ then bank 4 again. Exactly the file's length: whole pages would run past
+\ its end into whatever follows it in the bank.
 .wcopy
     STY WCOPY + wc_dst - wcopy + 2
     STA &F4 : STA &FE30
-    LDA #&30 : STA WCOPY + wc_dst - wcopy - 1
+    LDA #&30 : STA WCOPY + wc_src - wcopy + 2
     LDY #0
 .wc_lp
+    CPX #0 : BNE wc_src
+    CPY WLO : BEQ wc_done
+.wc_src
     LDA &3000,Y
 .wc_dst
     STA &8000,Y
     INY : BNE wc_lp
-    INC WCOPY + wc_dst - wcopy - 1
+    INC WCOPY + wc_src - wcopy + 2
     INC WCOPY + wc_dst - wcopy + 2
-    DEX : BNE wc_lp
+    DEX : JMP WCOPY + wc_lp - wcopy
+.wc_done
     LDA #4 : STA &F4 : STA &FE30
     RTS
 .wcopy_end

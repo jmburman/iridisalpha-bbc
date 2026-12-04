@@ -41,24 +41,26 @@ ent = &70                       \ 2: the table entry being read
     LDA ent : STA b_blk : LDA ent + 1 : STA b_blk + 1                \ the name
 .b_skip JSR b_get : CMP #13 : BNE b_skip
     LDA #5 : LDX #LO(b_blk) : LDY #HI(b_blk) : JSR OSFILE          \ its length
-    LDX b_blk + 11
-    LDA b_blk + 10 : BEQ b_whole
-    INX
-.b_whole
+    LDA b_blk + 10 : STA b_lo : LDA b_blk + 11 : STA b_hi
     LDA #0 : STA b_blk + 2 : STA b_blk + 6
     LDA #&30 : STA b_blk + 3 : STA b_src + 2
     LDA #&FF : STA b_blk + 4 : STA b_blk + 5
-    TXA : PHA
     LDA #&FF : LDX #LO(b_blk) : LDY #HI(b_blk) : JSR OSFILE        \ *LOAD it to &3000
-    PLA : TAX
     LDA b_dest : STA b_dst + 1 : LDA b_dest + 1 : STA b_dst + 2
     LDA b_bank : STA ROMSHAD : STA ROMSEL
+    \ exactly the file's length: whole pages would run past its end, and
+    \ GAME's last page would overwrite the start of SPRITES
+    LDX b_hi
     LDY #0
+.b_cpy
+    CPX #0 : BNE b_src
+    CPY b_lo : BEQ b_done
 .b_src LDA &3000,Y
 .b_dst STA &8000,Y
-    INY : BNE b_src
+    INY : BNE b_cpy
     INC b_src + 2 : INC b_dst + 2
-    DEX : BNE b_src
+    DEX : JMP b_cpy
+.b_done
     LDA b_home : STA ROMSHAD : STA ROMSEL
     JMP b_next
 .b_get
@@ -71,6 +73,8 @@ ent = &70                       \ 2: the table entry being read
 .b_home EQUB 0
 .b_bank EQUB 0
 .b_dest EQUW 0
+.b_lo EQUB 0
+.b_hi EQUB 0
 .b_blk SKIP 18
 }
 INCLUDE "build/bload_tab.asm"
