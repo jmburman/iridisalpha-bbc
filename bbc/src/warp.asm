@@ -1,9 +1,10 @@
 \ Warping to another planet (bank 4, included by waves.asm).
 \
 \ The game stops as it does when Gilby dies (split_stop, text_mode), the
-\ new planet's files are loaded by OSCLI (the commands are in warp_cmds.asm,
-\ made by tools/make_warp.py): its picture into bank 7, its sprite set into
-\ banks 4-7, and its wave records, which wait at &0E00 and are copied into
+\ new planet's files are loaded (the list is in warp_cmds.asm, made by
+\ tools/make_warp.py; wload *LOADs each to &3000 and copies it into its bank,
+\ about 10 s a warp where *SRLOAD took 35): its picture into bank 7, its
+\ sprite set into banks 4-7, and its wave records, which wait at &0E00 and are copied into
 \ the slot in HAZEL (wavedata.asm). Then the game carries on as after a
 \ death (flow_life), with the score and Gilbies as they were.
 \
@@ -43,21 +44,32 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     LDX #&FF : TXS
     JSR split_stop
     JSR text_mode
+    \ The message goes on the shadow screen, which stays on show while the
+    \ files load into main RAM at &3000 (see wload)
+    LDA ACCCON : ORA #5 : STA ACCCON
+    LDA #0 : TAY
+    LDX #&50
+.clr STA &3000,Y : INY : BNE clr
+    INC clr + 2 : DEX : BNE clr
+    LDA #&30 : STA clr + 2
     LDX #8 : LDY #11 : JSR txt_pos
     LDA #LO(txtWarping) : LDX #HI(txtWarping)
     LDY #17 : JSR txt_white
     LDX #8 : LDY #29 : JSR txt_pos
     LDA warp_to : CLC : ADC #&31 : JSR txt_char
+    LDA ACCCON : AND #&FB : STA ACCCON
+    LDX #wcopy_end - wcopy - 1
+.cpc LDA wcopy,X : STA WCOPY,X
+    DEX : BPL cpc
     \ run this planet's load commands
     LDX warp_to
     LDA warp_start,X : STA warp_i
 .next
     LDY warp_i
     LDA warp_tab + 1,Y : BEQ loaded
-    PHA
-    LDX warp_tab,Y
-    PLA : TAY
-    JSR OSCLI
+    TAX
+    LDA warp_tab,Y
+    JSR wload
     INC warp_i : INC warp_i
     JMP next
 .loaded
@@ -95,6 +107,60 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     JSR MapPlanetProgressToLevelText
     JMP flow_life
 }
+\ X:A = a warp_cmds entry: bank, destination page, name or command, CR
+OSFILE = &FFDD
+WCOPY = &0900                   \ main RAM (up to &093F): the copy pages banks, so it cannot run from one
+.wload
+{
+    STA rd + 1 : STX rd + 2
+    LDY #0 : JSR rd : STA wbank
+    INY : JSR rd : STA wdest
+    \ the name or command goes to main RAM: the filing system pages its own
+    \ ROM over this bank, so it cannot read anything here
+.nm INY : JSR rd : STA WNAME - 2,Y
+    CMP #13 : BNE nm
+    LDA #LO(WNAME) : STA wblk : LDA #HI(WNAME) : STA wblk + 1
+    LDA wbank : BNE file
+    LDX #LO(WNAME) : LDY #HI(WNAME) : JMP OSCLI
+.file
+    LDA #5 : LDX #LO(wblk) : LDY #HI(wblk) : JSR OSFILE          \ its length
+    LDX wblk + 11
+    LDA wblk + 10 : BEQ whole
+    INX
+.whole
+    STX wpages
+    LDA #0 : STA wblk + 2 : STA wblk + 6
+    LDA #&30 : STA wblk + 3
+    LDA #&FF : STA wblk + 4 : STA wblk + 5
+    LDA #&FF : LDX #LO(wblk) : LDY #HI(wblk) : JSR OSFILE        \ *LOAD it to &3000
+    LDA wbank : LDX wpages : LDY wdest
+    JMP WCOPY
+.rd LDA &FFFF,Y : RTS
+}
+wblk = &0940                    \ OSFILE's block and the name, beside WCOPY (main RAM)
+WNAME = &0960
+.wbank EQUB 0
+.wdest EQUB 0
+.wpages EQUB 0
+\ copied to WCOPY: X pages from &3000 to page Y of bank A, then bank 4 again
+.wcopy
+    STY WCOPY + wc_dst - wcopy + 2
+    STA &F4 : STA &FE30
+    LDA #&30 : STA WCOPY + wc_dst - wcopy - 1
+    LDY #0
+.wc_lp
+    LDA &3000,Y
+.wc_dst
+    STA &8000,Y
+    INY : BNE wc_lp
+    INC WCOPY + wc_dst - wcopy - 1
+    INC WCOPY + wc_dst - wcopy + 2
+    DEX : BNE wc_lp
+    LDA #4 : STA &F4 : STA &FE30
+    RTS
+.wcopy_end
+ASSERT wcopy_end - wcopy <= &40
+
 \ The bonus phase (bonus.asm): load it into bank 5, switch to it. The code
 \ that switches banks runs from main RAM (TRAMP).
 .flow_breakout

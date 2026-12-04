@@ -60,10 +60,13 @@ go further and compress every file (T1, 22 August: "'We' compressed all the SWRA
 which is fast to decompress on the 2MHz 6502"); the kit has since moved to ZX02, which it
 measured at "half the code and twice the speed for +0.11% on size" against ZX0.
 
-The same problem is still there for warps. Warping to planet 2 runs four SRLOADs and takes 34.7
-seconds in jsbeeb, and every bonus phase ends with a warp back that reloads the planet. Loading
-with `*LOAD` and copying, as above, would probably cut that to about a quarter. That's the next
-fix I'd make. ZX02 on top would shorten it again, at the cost of a resident depacker.
+Warps had the same problem, and step20e fixes them the same way. `tools/make_warp.py` now turns
+each `*SRLOAD` into a table entry (bank, destination page, file name), and `wload` in
+`bbc/src/warp.asm` `*LOAD`s the file to `&3000` and copies it into its bank. The "warping"
+message is drawn on the shadow screen, which stays on show while the loads go into main RAM.
+Warp times in jsbeeb dropped from 34 to 43 seconds to between 9.1 and 10.1 seconds for every
+planet, including the warp back after a bonus phase. ZX02 compression would shorten them again,
+at the cost of a resident depacker. The boot (`!BOOT`) still uses `*SRLOAD`.
 
 ### 1c. Tearing (already fixed)
 
@@ -218,8 +221,7 @@ What I'd add:
 ## 5. Suggested order
 
 1. Done in step20d: the bonus mirror and the bonus load (1a, 1b).
-2. Replace the SRLOADs in warps with `*LOAD` and a copy (1b), which affects every warp and every
-   return from the bonus phase.
+2. Done in step20e: warps use `*LOAD` and a copy (1b).
 3. Add the build stamp (2f) before the next Stardot disc.
 4. Add `CLAUDE.md`, `BUGS.md` and a generated memory map with overlap checks (section 4, 2b).
 5. RAM hunt (2a), then the sound pass (2c) or the rainbow Gilbies, depending on what it frees.
