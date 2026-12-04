@@ -24,6 +24,9 @@ WAVE_STAGE = &0E00          \ the wave records wait here (main RAM, not the NMI 
     LDX #0
 .ok
     LDA #0
+    \ (the cheat skips the planets' order, and the C64 only wakes the lower
+    \ planet from progress on planet 1, so wake it here)
+    STA lowerPlanetActivated
     BEQ flow_warp_to
 }
 
