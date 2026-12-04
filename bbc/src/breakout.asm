@@ -791,12 +791,14 @@ ENDMACRO
 .ok RTS
 }
 
+.fcnt EQUB 0
 .cap_update
 {
+    INC fcnt
     LDX #1
 .lp STX si
     LDA c_on,X : BEQ nx
-    LDA c_y,X : CLC : ADC #2 : STA c_y,X
+    LDA fcnt : AND #1 : CLC : ADC #1 : CLC : ADC c_y,X : STA c_y,X
     CMP #248 : BCC onscr
     LDA #0 : STA c_on,X : BEQ nx
 .onscr
@@ -883,7 +885,7 @@ ENDMACRO
 .maybe_drop
 {
     JSR rnd
-    CMP #44 : BCS out
+    CMP #56 : BCS out
     LDX #1
 .fs LDA c_on,X : BEQ free
     DEX : BPL fs
