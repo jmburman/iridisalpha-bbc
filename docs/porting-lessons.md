@@ -66,7 +66,13 @@ each `*SRLOAD` into a table entry (bank, destination page, file name), and `wloa
 message is drawn on the shadow screen, which stays on show while the loads go into main RAM.
 Warp times in jsbeeb dropped from 34 to 43 seconds to between 9.1 and 10.1 seconds for every
 planet, including the warp back after a bonus phase. ZX02 compression would shorten them again,
-at the cost of a resident depacker. The boot (`!BOOT`) still uses `*SRLOAD`.
+at the cost of a resident depacker.
+
+The boot got the same treatment in step20f. `tools/make_bload.py` turns the `*SRLOAD` lines in
+`build/boot.txt` into a table, and `!BOOT` runs `BLOAD` (`bbc/src/bload.asm`, at `&0900`), which
+first copies the loading screen into shadow RAM and shows it from there, then `*LOAD`s each file
+to `&3000` and copies it into its bank. Boot time in jsbeeb, from leaving the instruction pages
+to the title, dropped from 44.95 to 11.75 seconds.
 
 ### 1c. Tearing (already fixed)
 

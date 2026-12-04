@@ -64,13 +64,16 @@ build/sound_data.asm: tools/make_sound.py c64/src/iridisalpha.asm
 	mkdir -p build
 	$(PYTHON) -I tools/make_sound.py c64/src/iridisalpha.asm $@ build/sound_data2.asm
 
-$(SSD): build/warp_cmds.asm build/instr.asm bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt build/panel_data.asm build/sound_data.asm build/sound_data2.asm build/loading.bin build/title.bin build/title2.bin build/title_data.asm build/titlex_data.asm build/titleg_data.asm build/bonus_data.asm build/breakout_data.asm
+$(SSD): build/warp_cmds.asm build/instr.asm bbc/src/*.asm build/planet1.bin build/sprites.asm build/sprite_defs.asm build/boot.txt build/panel_data.asm build/sound_data.asm build/sound_data2.asm build/loading.bin build/title.bin build/title2.bin build/title_data.asm build/titlex_data.asm build/titleg_data.asm build/bonus_data.asm build/breakout_data.asm build/bload_tab.asm
 	mkdir -p build
 	$(BEEBASM) -i bbc/src/disc.asm -do $(SSD) -opt 3 -title IRIDIS -v > build/listing.txt
 
 # one planet's wave records and sprite routines, each in its own scope
 build/side2_2.asm build/side2_3.asm build/side2_4.asm build/side2_5.asm: $(SPRITES2) bbc/src/wavedata_*.asm
 	for n in 2 3 4 5; do ( echo 'CLEAR &0000, &FFFF'; echo '{'; echo 'ORG WAVEDATA_ORG'; cat bbc/src/wavedata_$$n.asm; echo "SAVE \"WAVE$$n\", WAVEDATA_ORG, wd_end"; echo '}'; echo 'CLEAR &0000, &FFFF'; echo '{'; cat build/sprites_$$n.asm; echo '}' ) > build/side2_$$n.asm; done
+
+build/bload_tab.asm build/boot_disc.txt: tools/make_bload.py build/boot.txt
+	$(PYTHON) -I tools/make_bload.py build/boot.txt build/bload_tab.asm build/boot_disc.txt
 
 build/warp_cmds.asm: tools/make_warp.py build/boot.txt $(SPRITES2)
 	$(PYTHON) -I tools/make_warp.py build/boot.txt $(foreach n,2 3 4 5,build/load_$(n).txt) $@
