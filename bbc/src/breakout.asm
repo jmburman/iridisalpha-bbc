@@ -132,8 +132,8 @@ NROWS  = 8
     LDA p : CLC : ADC hl_t : STA p
     LDA p + 1 : ADC hl_t + 1 : STA p + 1
     \ the left end
-    LDA #&FF
-    LDX hl_x0 : TXA : AND #1 : BEQ l1
+    LDA hl_x0 : LSR A
+    LDA #&FF : BCC l1
     LDA #&55
 .l1 STA hl_m
     LDA hl_b0 : CMP hl_b1 : BNE two
@@ -208,19 +208,18 @@ NROWS  = 8
 .sc STA score,X : DEX : BPL sc
     LDA #3 : STA lives
     LDA #1 : STA level
+    LDA #1 : JSR set_w
 .newlevel
     JSR setup
     JSR serve
 .frame
     LDA #19 : JSR OSBYTE
-    JSR erase_ball
-    JSR erase_bat
+    JSR draw_all
     LDA #KEY_ESC : JSR key_down : BNE quit
     JSR input
-    JSR move_ball
+    JSR update_all
     JSR note_tick
-    JSR draw_bat
-    JSR draw_ball
+    LDA exitf : BNE cleared
     LDA bricks : BEQ cleared
     LDA lives : BNE frame
     JSR game_over
@@ -230,6 +229,9 @@ NROWS  = 8
     RTS
 .cleared
     JSR quiet
+    LDA exitf : BEQ noexit
+    LDA #30 : JSR add_score
+.noexit
     LDA won1 : BNE nolife
     LDA #1 : STA won1 : STA LIFEFLAG
 .nolife
@@ -274,21 +276,42 @@ NROWS  = 8
 .t_over   EQUS "GAME OVER", 0
 .t_well   EQUS "WELL DONE!", 0
 
+.t_cap  EQUS "CATCH CAPSULES", 0
+.t_c1 EQUS "Green   wide bat", 0
+.t_c2 EQUS "Red     thin bat", 0
+.t_c3 EQUS "Cyan    multi-ball", 0
+.t_c4 EQUS "Yellow  laser (RETURN)", 0
+.t_c5 EQUS "Magenta gate: exit", 0
+.t_c6 EQUS "Flash   extra life", 0
 .title
 {
-    LDX #3 : LDY #3 : LDA #3 : JSR at
+    LDX #3 : LDY #1 : LDA #3 : JSR at
     LDX #LO(t_title) : LDY #HI(t_title) : JSR print
-    LDX #2 : LDY #8 : LDA #7 : JSR at
+    LDX #2 : LDY #3 : LDA #7 : JSR at
     LDX #LO(t_keys1) : LDY #HI(t_keys1) : JSR print
-    LDX #2 : LDY #10 : LDA #7 : JSR at
+    LDX #2 : LDY #4 : LDA #7 : JSR at
     LDX #LO(t_keys2) : LDY #HI(t_keys2) : JSR print
-    LDX #2 : LDY #12 : LDA #7 : JSR at
+    LDX #2 : LDY #5 : LDA #7 : JSR at
     LDX #LO(t_keys3) : LDY #HI(t_keys3) : JSR print
-    LDX #0 : LDY #16 : LDA #2 : JSR at
+    LDX #3 : LDY #8 : LDA #7 : JSR at
+    LDX #LO(t_cap) : LDY #HI(t_cap) : JSR print
+    LDX #0 : LDY #10 : LDA #2 : JSR at
+    LDX #LO(t_c1) : LDY #HI(t_c1) : JSR print
+    LDX #0 : LDY #11 : LDA #1 : JSR at
+    LDX #LO(t_c2) : LDY #HI(t_c2) : JSR print
+    LDX #0 : LDY #12 : LDA #6 : JSR at
+    LDX #LO(t_c3) : LDY #HI(t_c3) : JSR print
+    LDX #0 : LDY #13 : LDA #3 : JSR at
+    LDX #LO(t_c4) : LDY #HI(t_c4) : JSR print
+    LDX #0 : LDY #14 : LDA #5 : JSR at
+    LDX #LO(t_c5) : LDY #HI(t_c5) : JSR print
+    LDX #0 : LDY #15 : LDA #8 : JSR at
+    LDX #LO(t_c6) : LDY #HI(t_c6) : JSR print
+    LDX #0 : LDY #18 : LDA #2 : JSR at
     LDX #LO(t_clear) : LDY #HI(t_clear) : JSR print
-    LDX #0 : LDY #17 : LDA #2 : JSR at
+    LDX #0 : LDY #19 : LDA #2 : JSR at
     LDX #LO(t_clear2) : LDY #HI(t_clear2) : JSR print
-    LDX #3 : LDY #21 : LDA #1 : JSR at
+    LDX #3 : LDY #22 : LDA #1 : JSR at
     LDX #LO(t_press) : LDY #HI(t_press) : JSR print
 .w  LDA #19 : JSR OSBYTE
     LDA #KEY_RET : JSR key_down : BNE go
@@ -366,6 +389,9 @@ NROWS  = 8
 .setup
 {
     LDA #12 : JSR OSWRCH
+    LDA #255 : STA batow
+    LDA #0 : STA a_bdrw : STA a_bdrw + 1 : STA a_bdrw + 2
+    STA c_drw : STA c_drw + 1 : STA l_drw : STA l_drw + 1
     \ the walls: blue
     LDA #4 : STA hl_c
     LDA #16 : STA hl_y
@@ -405,19 +431,15 @@ NROWS  = 8
 \ C = 1 if a brick goes at (opx, opy) on this level
 .present
 {
-    LDA level : SEC : SBC #1 : AND #3
-    BEQ yes
-    CMP #1 : BNE p2
-    LDA opx : AND opy : AND #1 : BNE no     \ a pattern of gaps
-    BEQ yes
-.p2 CMP #2 : BNE p3
-    LDA opx : CMP #3 : BEQ no : CMP #8 : BEQ no : BNE yes
-.p3
-    LDA opy : CMP #7 : BEQ no
-    LDA opx : CLC : ADC opy : AND #3 : BEQ no
-.yes SEC : RTS
+    LDA level : SEC : SBC #1 : AND #7 : ASL A : ASL A : ASL A : ASL A : STA hl_t
+    LDA opy : ASL A : CLC : ADC hl_t : STA hl_t
+    LDA opx : LSR A : LSR A : LSR A : CLC : ADC hl_t : TAX
+    LDA opx : AND #7 : TAY
+    LDA pats,X : AND bitm,Y : BEQ no
+    SEC : RTS
 .no CLC : RTS
 }
+.bitm EQUB 1, 2, 4, 8, 16, 32, 64, 128
 
 \ A = column, Y = row: draw (or erase, if brk is 0) its brick
 .draw_brick
@@ -447,18 +469,27 @@ NROWS  = 8
 .draw_bat
 {
     LDA batx : STA batox
+    LDA batw : STA batow
+    LDA laser : STA batol
+    LDA #1 : LDY laser : BEQ nl : LDA #3
+.nl STA capc
     LDA #BATY : STA hl_y
 .ln
-    LDA batx : STA hl_x0 : CLC : ADC #3 : STA hl_x1 : LDA #1 : STA hl_c : JSR hline
-    LDA batx : CLC : ADC #4 : STA hl_x0 : ADC #15 : STA hl_x1 : LDA #7 : STA hl_c : JSR hline
-    LDA batx : CLC : ADC #20 : STA hl_x0 : ADC #3 : STA hl_x1 : LDA #1 : STA hl_c : JSR hline
+    LDA batx : STA hl_x0 : CLC : ADC #3 : STA hl_x1 : LDA capc : STA hl_c : JSR hline
+    LDA batx : CLC : ADC #4 : STA hl_x0
+    LDA batx : CLC : ADC batw : SEC : SBC #5 : STA hl_x1 : LDA #7 : STA hl_c : JSR hline
+    LDA batx : CLC : ADC batw : SEC : SBC #4 : STA hl_x0 : CLC : ADC #3 : STA hl_x1
+    LDA capc : STA hl_c : JSR hline
     INC hl_y : LDA hl_y : CMP #BATY + 4 : BNE ln
     RTS
 }
+.capc EQUB 0
+.batow EQUB 255
+.batol EQUB 0
 
 .erase_bat
 {
-    LDA batox : STA hl_x0 : CLC : ADC #BATW - 1 : STA hl_x1
+    LDA batox : STA hl_x0 : CLC : ADC batow : SEC : SBC #1 : STA hl_x1
     LDA #0 : STA hl_c
     LDA #BATY : STA hl_y
 .ln JSR hline
@@ -516,39 +547,391 @@ NROWS  = 8
 }
 
 \ ---------------------------------------------------------------
+\ Balls (3), capsules (2), laser bolts (2)
+\ ---------------------------------------------------------------
+MACRO LDF f, a
+    LDA a,X
+    STA f
+ENDMACRO
+MACRO STF f, a
+    LDA f
+    STA a,X
+ENDMACRO
+
+.bi EQUB 0
+.si EQUB 0
+.sp EQUB 0
+.zn EQUB 0
+.bon EQUB 0
+.bdrw EQUB 0
+.batw EQUB 24
+.batw2 EQUB 26
+.batmax EQUB 134
+.zoff EQUB 48
+.laser EQUB 0
+.gate EQUB 0
+.exitf EQUB 0
+.fire_req EQUB 0
+.seed EQUB &A5
+.bw_tab EQUB 16, 24, 36
+.zo_tab EQUB 0, 48, 96
+.ctab EQUB 2, 6, 3, 1, 5, 8
+.typetab EQUB 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 5
+.a_bxl EQUB 0, 0, 0
+.a_bxh EQUB 0, 0, 0
+.a_byl EQUB 0, 0, 0
+.a_byh EQUB 0, 0, 0
+.a_vxl EQUB 0, 0, 0
+.a_vxh EQUB 0, 0, 0
+.a_vyl EQUB 0, 0, 0
+.a_vyh EQUB 0, 0, 0
+.a_bobx EQUB 0, 0, 0
+.a_boby EQUB 0, 0, 0
+.a_bon EQUB 0, 0, 0
+.a_bdrw EQUB 0, 0, 0
+.c_on EQUB 0, 0
+.c_x EQUB 0, 0
+.c_y EQUB 0, 0
+.c_t EQUB 0, 0
+.c_drw EQUB 0, 0
+.c_ox EQUB 0, 0
+.c_oy EQUB 0, 0
+.l_on EQUB 0, 0
+.l_x EQUB 0, 0
+.l_y EQUB 0, 0
+.l_drw EQUB 0, 0
+.l_ox EQUB 0, 0
+.l_oy EQUB 0, 0
+
+.ball_load
+    LDF bx_l, a_bxl
+    LDF bx_h, a_bxh
+    LDF by_l, a_byl
+    LDF by_h, a_byh
+    LDF vx_l, a_vxl
+    LDF vx_h, a_vxh
+    LDF vy_l, a_vyl
+    LDF vy_h, a_vyh
+    LDF bobx, a_bobx
+    LDF boby, a_boby
+    LDF bon, a_bon
+    LDF bdrw, a_bdrw
+    RTS
+.ball_store
+    STF bx_l, a_bxl
+    STF bx_h, a_bxh
+    STF by_l, a_byl
+    STF by_h, a_byh
+    STF vx_l, a_vxl
+    STF vx_h, a_vxh
+    STF vy_l, a_vyl
+    STF vy_h, a_vyh
+    STF bobx, a_bobx
+    STF boby, a_boby
+    STF bon, a_bon
+    STF bdrw, a_bdrw
+    RTS
+
+.rnd
+{
+    LDA seed : ASL A : BCC rn1 : EOR #&1D
+.rn1 EOR &FE44 : STA seed
+    RTS
+}
+
+\ A = 0 thin, 1 normal, 2 wide
+.set_w
+{
+    TAX
+    LDA bw_tab,X : STA batw : CLC : ADC #2 : STA batw2
+    LDA #158 : SEC : SBC batw : STA batmax
+    LDA zo_tab,X : STA zoff
+    LDA batx : CMP batmax : BCC ok
+    LDA batmax : STA batx
+.ok RTS
+}
+
+\ A = colour: the gap in the right wall
+.gate_set
+{
+    STA hl_c
+    LDA #158 : STA hl_x0 : LDA #159 : STA hl_x1
+    LDA #216 : STA hl_y
+.ln JSR hline : INC hl_y : LDA hl_y : CMP #248 : BNE ln
+    RTS
+}
+
+\ draw everything, each thing erased and redrawn straight away
+.draw_all
+{
+    LDX #2
+.bl STX bi
+    JSR ball_load
+    LDA bdrw : BEQ nodr
+    JSR erase_ball
+    LDA #0 : STA bdrw
+.nodr
+    LDA bon : BEQ ds
+    JSR draw_ball
+    LDA #1 : STA bdrw
+.ds LDX bi : JSR ball_store
+    LDX bi : DEX : BPL bl
+    LDX #1
+.cl STX si
+    LDA c_drw,X : BEQ cnd
+    JSR cap_erase
+    LDX si : LDA #0 : STA c_drw,X
+.cnd
+    LDX si : LDA c_on,X : BEQ cds
+    JSR cap_draw
+    LDX si : LDA #1 : STA c_drw,X
+.cds
+    LDX si : DEX : BPL cl
+    LDX #1
+.ll STX si
+    LDA l_drw,X : BEQ lnd
+    JSR bolt_erase
+    LDX si : LDA #0 : STA l_drw,X
+.lnd
+    LDX si : LDA l_on,X : BEQ lds
+    JSR bolt_draw
+    LDX si : LDA #1 : STA l_drw,X
+.lds
+    LDX si : DEX : BPL ll
+    LDA batx : CMP batox : BNE rb
+    LDA batw : CMP batow : BNE rb
+    LDA laser : CMP batol : BEQ nb
+.rb LDA batow : CMP #255 : BEQ nerase
+    JSR erase_bat
+.nerase
+    JSR draw_bat
+.nb RTS
+}
+
+.cap_erase
+{
+    LDA c_ox,X : STA hl_x0 : CLC : ADC #11 : STA hl_x1
+    LDA #0 : STA hl_c
+    LDA c_oy,X : STA hl_y
+    LDA #6 : STA bcnt
+.ln JSR hline : INC hl_y : DEC bcnt : BNE ln
+    LDX si : LDA c_ox,X : LDY c_oy,X : JSR redraw
+    LDX si : LDA c_ox,X : CLC : ADC #11 : LDY c_oy,X : JSR redraw
+    LDX si : LDA c_oy,X : CLC : ADC #5 : TAY : LDA c_ox,X : JSR redraw
+    LDX si : LDA c_oy,X : CLC : ADC #5 : TAY : LDA c_ox,X : CLC : ADC #11 : JMP redraw
+}
+
+.capcol EQUB 0
+.cap_draw
+{
+    LDA c_x,X : STA c_ox,X : STA hl_x0 : CLC : ADC #11 : STA hl_x1
+    LDA c_y,X : STA c_oy,X : STA hl_y
+    LDA c_t,X : TAY : LDA ctab,Y : STA capcol
+    INC hl_x0 : DEC hl_x1 : LDA #7 : STA hl_c : JSR hline
+    DEC hl_x0 : INC hl_x1 : INC hl_y
+    LDA capcol : STA hl_c
+    LDA #4 : STA bcnt
+.ln JSR hline : INC hl_y : DEC bcnt : BNE ln
+    INC hl_x0 : DEC hl_x1 : LDA #7 : STA hl_c : JMP hline
+}
+
+.bolt_draw
+{
+    LDA l_x,X : STA l_ox,X : STA hl_x0 : STA hl_x1
+    LDA l_y,X : STA l_oy,X : STA hl_y
+    LDA #3 : STA hl_c : LDA #5 : STA bcnt
+.ln JSR hline : INC hl_y : DEC bcnt : BNE ln
+    RTS
+}
+.bolt_erase
+{
+    LDA l_ox,X : STA hl_x0 : STA hl_x1
+    LDA l_oy,X : STA hl_y
+    LDA #0 : STA hl_c : LDA #5 : STA bcnt
+.ln JSR hline : INC hl_y : DEC bcnt : BNE ln
+    RTS
+}
+
+.fire_bolts
+{
+    LDA l_on : ORA l_on + 1 : BNE out
+    LDA batx : CLC : ADC #1 : STA l_x
+    LDA batx : CLC : ADC batw : SEC : SBC #2 : STA l_x + 1
+    LDA #BATY - 6 : STA l_y : STA l_y + 1
+    LDA #1 : STA l_on : STA l_on + 1
+    LDA #8 : JSR note
+.out RTS
+}
+
+\ all the moving: launch, balls, capsules, bolts, lost ball
+.update_all
+{
+    LDA fire_req : BEQ nofire
+    LDA #0 : STA fire_req
+    LDA launched : BNE nofire
+    LDA #1 : STA launched
+    LDX #0 : JSR ball_load
+    LDA #3 : JSR set_vec
+    LDA &FE44 : AND #1 : BEQ lf
+    LDA #&30 : STA vx_l : LDA #0 : STA vx_h : BEQ lst
+.lf LDA #&D0 : STA vx_l : LDA #&FF : STA vx_h
+.lst LDX #0 : JSR ball_store
+.nofire
+    LDX #2
+.bl STX bi
+    LDA a_bon,X : BEQ nb
+    JSR ball_load
+    JSR move_ball
+    LDX bi : JSR ball_store
+.nb LDX bi : DEX : BPL bl
+    JSR cap_update
+    JSR bolt_update
+    LDA a_bon : ORA a_bon + 1 : ORA a_bon + 2 : BNE ok
+    JMP lose
+.ok RTS
+}
+
+.cap_update
+{
+    LDX #1
+.lp STX si
+    LDA c_on,X : BEQ nx
+    LDA c_y,X : CLC : ADC #2 : STA c_y,X
+    CMP #248 : BCC onscr
+    LDA #0 : STA c_on,X : BEQ nx
+.onscr
+    CLC : ADC #5 : CMP #BATY : BCC nx
+    LDA c_y,X : CMP #BATY + 4 : BCS nx
+    LDA c_x,X : CLC : ADC #11 : CMP batx : BCC nx
+    LDA batx : CLC : ADC batw : CMP c_x,X : BEQ nx : BCC nx
+    LDA #0 : STA c_on,X
+    LDA c_t,X : JSR apply_power
+.nx LDX si : DEX : BPL lp
+    RTS
+}
+
+.bolt_update
+{
+    LDX #1
+.lp STX si
+    LDA l_on,X : BEQ nx
+    LDA l_y,X : SEC : SBC #5 : STA l_y,X
+    CMP #TOPY : BCS inb
+    LDA #0 : STA l_on,X : BEQ nx
+.inb
+    TAY : LDA l_x,X : JSR cell : BCC nx
+    LDA brk,X : BEQ nx
+    JSR hit_brick
+    LDX si : LDA #0 : STA l_on,X
+.nx LDX si : DEX : BPL lp
+    RTS
+}
+
+\ A = capsule type: 0 wide, 1 multi-ball, 2 laser, 3 thin, 4 gate, 5 extra life
+.apply_power
+{
+    PHA
+    LDA #10 : JSR add_score
+    PLA
+    CMP #1 : BEQ multi
+    CMP #2 : BEQ lasr
+    CMP #3 : BEQ thin
+    CMP #4 : BEQ gatep
+    CMP #5 : BEQ oneup
+    LDA #0 : STA laser : LDA #2 : JSR set_w
+    LDA #12 : JMP note
+.thin
+    LDA #0 : STA laser : LDA #0 : JSR set_w
+    LDA #40 : JMP note
+.lasr
+    LDA #1 : STA laser : LDA #1 : JSR set_w
+    LDA #10 : JMP note
+.gatep
+    LDA #1 : STA gate : LDA #0 : JSR gate_set
+    LDA #6 : JMP note
+.oneup
+    LDA lives : CMP #9 : BCS nl
+    INC lives : JSR hud
+.nl LDA #4 : JMP note
+.multi
+    LDX #2
+.fs LDA a_bon,X : BNE got
+    DEX : BPL fs
+    RTS
+.got
+    JSR ball_load
+    LDA #1 : STA bon : LDA #0 : STA bdrw
+    LDA #1 : JSR spawn
+    LDA #5 : JSR spawn
+    LDA #16 : JMP note
+}
+
+\ A = zone: a new ball from the loaded one's place going that way
+.spawn
+{
+    STA zn
+    LDX #2
+.f  LDA a_bon,X : BEQ free
+    DEX : BPL f
+    RTS
+.free
+    STX sp
+    LDA zn : JSR set_vec
+    LDX sp : JMP ball_store
+}
+
+.maybe_drop
+{
+    JSR rnd
+    CMP #44 : BCS out
+    LDX #1
+.fs LDA c_on,X : BEQ free
+    DEX : BPL fs
+.out RTS
+.free
+    JSR rnd : AND #15 : TAY : LDA typetab,Y : STA c_t,X
+    LDY opx : LDA bx0,Y : STA c_x,X
+    LDA opy : ASL A : ASL A : ASL A : CLC : ADC #BRICK_Y : STA c_y,X
+    LDA #1 : STA c_on,X
+    RTS
+}
+
+\ ---------------------------------------------------------------
 \ Input and the ball
 \ ---------------------------------------------------------------
 .input
 {
-    LDA #KEY_LEFT : JSR key_down : BEQ notl
+    LDA #KEY_LEFT : JSR key_down : BEQ chkr
     JSR speed
     LDA batx : SEC : SBC speedv : BCS ok1 : LDA #2
 .ok1 CMP #2 : BCS ok2 : LDA #2
 .ok2 STA batx
-    JMP chkr
-.notl
+    JMP fire
 .chkr
     LDA #KEY_RIGHT : JSR key_down : BEQ notr
     JSR speed
-    LDA batx : CLC : ADC speedv : CMP #158 - BATW + 1 : BCC ok3 : LDA #158 - BATW
+    LDA batx : CLC : ADC speedv : CMP batmax : BCC ok3
+    LDA gate : BEQ nog : LDA #1 : STA exitf
+.nog LDA batmax
 .ok3 STA batx
     JMP fire
 .notr
-    LDA #KEY_LEFT : JSR key_down : BNE fire
     LDA #0 : STA held
 .fire
-    LDA launched : BNE out
-    LDA #KEY_RET : JSR key_down : BNE go
+    LDA #KEY_RET : JSR key_down : STA rets
+    LDA launched : BNE inplay
+    LDA rets : BNE go1
     LDA #KEY_SPACE : JSR key_down : BEQ out
-.go
-    LDA #1 : STA launched
-    LDA #3 : JSR set_vec
-    LDA &FE44 : AND #1 : BEQ left
-    LDA #&30 : STA vx_l : LDA #0 : STA vx_h : RTS
-.left
-    LDA #&D0 : STA vx_l : LDA #&FF : STA vx_h
+.go1
+    LDA #1 : STA fire_req
+    RTS
+.inplay
+    LDA laser : BEQ out
+    LDA rets : BEQ out
+    JMP fire_bolts
 .out RTS
 }
+.rets EQUB 0
 .speedv EQUB 2
 .speed
 {
@@ -576,10 +959,18 @@ NROWS  = 8
 
 .serve
 {
-    LDA #0 : STA launched : STA held
-    LDA #0 : STA vx_l : STA vx_h : STA vy_l : STA vy_h
-    JSR hud
-    RTS
+    LDA #0 : STA launched : STA held : STA fire_req : STA exitf : STA laser
+    STA c_on : STA c_on + 1 : STA l_on : STA l_on + 1
+    STA a_bon + 1 : STA a_bon + 2
+    LDA gate : BEQ ng
+    LDA #4 : JSR gate_set
+.ng LDA #0 : STA gate
+    LDA #1 : JSR set_w
+    LDA #1 : STA a_bon
+    LDA batx : CLC : ADC #11 : STA a_bxh
+    LDA #0 : STA a_bxl : STA a_byl : STA a_vxl : STA a_vxh : STA a_vyl : STA a_vyh
+    LDA #BATY - 4 : STA a_byh
+    JMP hud
 }
 
 .neg_vx
@@ -601,6 +992,7 @@ NROWS  = 8
     BNE soft
     DEC bricks
     LDA #NROWS : SEC : SBC opy : CLC : ADC level : JSR add_score
+    JSR maybe_drop
 .soft
     LDA opy : CLC : ADC #6 : JSR note
     LDA opx : LDY opy : JMP draw_brick
@@ -609,7 +1001,7 @@ NROWS  = 8
 .move_ball
 {
     LDA launched : BNE go
-    LDA batx : CLC : ADC #11 : STA bx_h
+    LDA batw : LSR A : SEC : SBC #1 : CLC : ADC batx : STA bx_h
     LDA #0 : STA bx_l : STA by_l
     LDA #BATY - 4 : STA by_h
     RTS
@@ -652,7 +1044,7 @@ NROWS  = 8
     RTS
 .falling
     LDA by_h : CMP #240 : BCC chk2
-    JMP lose
+    LDA #0 : STA bon : RTS
 .chk2
     JSR lead_y
     \ the bat
@@ -660,8 +1052,8 @@ NROWS  = 8
     LDA by_h : CLC : ADC #3 : CMP #BATY : BCC out
     LDA by_h : CMP #BATY + 2 : BCS out
     LDA bx_h : CLC : ADC #1 : SEC : SBC batx : BCC out
-    CMP #BATW + 2 : BCS out
-    TAX : LDA zone,X : JSR set_vec
+    CMP batw2 : BCS out
+    CLC : ADC zoff : TAX : LDA zone,X : JSR set_vec
     LDA #BATY - 4 : STA by_h : LDA #0 : STA by_l
     LDA vx_l : ORA vx_h : BNE nonudge
     LDA &FE44 : AND #1 : BEQ nl

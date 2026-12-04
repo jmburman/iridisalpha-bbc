@@ -669,6 +669,7 @@ KEY_RET = &49
 \ state a new bonus phase starts with
 .bp_init2
 {
+    JSR bp_quiet
     LDX #2 : LDA #0
 .bz2 STA bl_y,X : DEX : BPL bz2
     LDA #0 : STA bp_fin : STA timer : STA ib_fr : STA LIFEFLAG : STA snd_t
@@ -945,13 +946,6 @@ KEY_RET = &49
 \ once a frame: channel 3 noise while snd_t runs
 .bp_sound_tick
 {
-    LDA ENH : BEQ fx
-    DEC tune_t : BPL fx
-    LDA #3 : STA tune_t
-    LDX tune_i : LDA tune_lo,X : JSR sn_write
-    LDX tune_i : LDA tune_hi,X : JSR sn_write
-    LDA #&95 : JSR sn_write             \ voice 1 fairly quiet
-    LDA tune_i : CLC : ADC #1 : AND #15 : STA tune_i
 .fx
     LDA snd_t : BEQ quiet
     DEC snd_t
