@@ -31,7 +31,10 @@ gd     = &79            \ 2: sprite pixels
 gm     = &7B            \ 2: sprite masks
 sv     = &7D            \ 2: saved background
 zsave  = &0B00          \ the zero page &70-&8F is kept here
-mirror = &0400          \ 32 rows x 40 chars (&0400-&08FF): what the C64 keeps in screen RAM
+mirror = &1E00          \ 32 rows x 40 chars (&1E00-&22FF): what the C64 keeps in screen RAM.
+                        \ Not &0400: &0800-&08FF is the MOS sound workspace, and the MOS still runs
+                        \ (it played the mirror as notes and wrote into its bottom rows). SLICE is
+                        \ reloaded after the bonus phase, so this is free.
 mapdef = &0C00          \ the map definition, 256 bytes (bonusPhaseMapDefinition)
 SCRN   = &3000
 BOUNTY = &0BF0                 \ 7 digits of the bonus bounty, kept from one bonus phase to the next
@@ -1766,11 +1769,13 @@ PANEL_ROW = 22                  \ window row of the first strip
 \ vsync events count frames in &0BFB (the game logic runs once per frame
 \ that has gone by, however long drawing took)
 VSYNCS = &0BFB
-PEND = &0BF0                    \ a flip waits to be done at the next vsync
-PEND_HI = &0BF1
-PEND_LO = &0BF2
-PEND_ACC = &0BF3
-LASTV = &0BF4                   \ VSYNCS when the last flip was done
+\ (not &0BF0-&0BF6: that is BOUNTY, kept from one bonus phase to the next.
+\ The flip state once lived there and turned the bounty into control codes.)
+PEND = &0BE0                    \ a flip waits to be done at the next vsync
+PEND_HI = &0BE1
+PEND_LO = &0BE2
+PEND_ACC = &0BE3
+LASTV = &0BE4                   \ VSYNCS when the last flip was done
 .ev_code
     CMP #4 : BNE evr
     INC VSYNCS
@@ -1784,6 +1789,7 @@ LASTV = &0BF4                   \ VSYNCS when the last flip was done
     PLA
 .evr RTS
 .ev_end
+ASSERT &0BA0 + ev_end - ev_code <= PEND
 .old_evntv EQUW 0
 .bp_ev_on
 {
