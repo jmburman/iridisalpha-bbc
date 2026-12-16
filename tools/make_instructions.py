@@ -8,7 +8,7 @@ import sys
 RED, GREEN, YELLOW, BLUE, CYAN, WHITE = 129, 130, 131, 132, 134, 135
 
 PAGES = [
-    ('IRIDIS ALPHA', 'BBC Master 128 port, v0.9', [
+    ('IRIDIS ALPHA', 'BBC Master 128 port, v0.10', [
         (YELLOW, 'THE GAME'),
         (GREEN, 'Fly Gilby over the top planet and'),
         (GREEN, 'shoot the attack waves. Clear every'),
@@ -63,9 +63,9 @@ PAGES = [
         (GREEN, 'RETURN fires. Reach the finish for a'),
         (GREEN, 'bounty and a Gilby. ESCAPE gives up.'),
         (GREEN, 'Enhanced bonus is Breakout: Z X, RET.'),
-        (YELLOW, 'VERSION 0.9'),
-        (GREEN, 'Five planets, hard mode (SPACE on the'),
-        (GREEN, 'title), high scores, bonus phase.'),
+        (YELLOW, 'VERSION 0.10'),
+        (GREEN, 'Faster loading, the end-of-game bonus,'),
+        (GREEN, 'bonus phase sound and glitch fixes.'),
     ]),
 ]
 

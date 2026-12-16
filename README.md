@@ -1,13 +1,13 @@
 # Iridis Alpha for the BBC Master 128
 
-A port of Jeff Minter's Iridis Alpha (Commodore 64, 1986) to the BBC Master 128. Version 0.9.
+A port of Jeff Minter's Iridis Alpha (Commodore 64, 1986) to the BBC Master 128. Version 0.10.
 
 This is a non-commercial hobby project. Iridis Alpha is Jeff Minter's copyright (see the licence notes below).
 
 ## Playing it
 
 You need a BBC Master 128 (real, or BeebEm / b-em / jsbeeb set to Master 128), the double-sided disc image
-`iridis-alpha-bbc-v0.9.dsd`, and a writable disc if you want the high scores saved. Boot the disc with SHIFT+BREAK.
+`iridis-alpha-bbc-v0.10.dsd`, and a writable disc if you want the high scores saved. Boot the disc with SHIFT+BREAK.
 Three teletext instruction pages come first (SPACE for the next), then the loading screen. Side 2 holds planets 2 to 5.
 
 | Key | Action |
@@ -24,7 +24,8 @@ Three teletext instruction pages come first (SPACE for the next), then the loadi
 | ESCAPE | back to the title |
 
 Cheats, for trying things out (each separate, and a red L or P in the panel shows them on): L infinite Gilbies, P infinite
-energy, N skip a level, W warp to the next planet, B play the bonus phase, K play Breakout. N, W, B and K need L or P on.
+energy, N skip a level, W warp to the next planet, B play the bonus phase, K play Breakout, G finish the game (the
+end-of-game bonus). N, W, B, K and G need L or P on.
 
 Enhanced mode (E) keeps the faithful game and adds small extras: the control panel stays bright when Gilby flies high, and
 an earned bonus phase is iBall Breakout (capsule power-ups: wide bat, thin bat, multi-ball, laser, gate, extra life) in
@@ -35,7 +36,8 @@ place of the scrolling bonus phase.
 Everything in the C64 game except what is listed under "Not done": all five planets with their waves and levels,
 warping through the gates, the lower planet that wakes after planet 1 level 3, the control panel, entropy, the sound
 effects and music (on the SN76489), title screen and attract mode, easy and hard, high scores (saved to disc as
-HSCORES), the bonus phase, and the level-start sequence (about five seconds at each life, no enemies, the planet builds up in colour stages).
+HSCORES), the bonus phase, the end-of-game bonus (eight Gilbies round "BONUS 10000" once every planet half reaches level
+20, then all the planets start again), and the level-start sequence (about five seconds at each life, no enemies, the planet builds up in colour stages).
 
 ## Not done
 
@@ -52,7 +54,8 @@ The screen is MODE 2 with the CRTC split into bands that scroll by hardware (ver
 splits), double-buffered with the Master's shadow RAM. The control panel is a MODE 1 and MODE 2 strip switched by timer
 interrupts. Game code is the C64 code ported line for line, kept in sideways RAM bank 4 and in HAZEL (the Master's 8K of
 filing system RAM, paged in during play). Sprites are compiled per image and shift. Planets 2 to 5 load from side 2 at the
-warp. Details are in `docs/` (feasibility report, per-step write-ups, roadmap).
+warp. Files bound for sideways RAM are *LOADed into main RAM and copied across, which is much faster than *SRLOAD
+(the boot went from about 45 seconds to 12 in jsbeeb). Details are in `docs/` (feasibility report, per-step write-ups, roadmap).
 
 ## Layout
 

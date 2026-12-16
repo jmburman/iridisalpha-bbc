@@ -44,6 +44,7 @@ build/instr.asm: tools/make_instructions.py
 	mkdir -p build
 	$(PYTHON) -I tools/make_instructions.py $@
 build/loading.bin: tools/make_loading.py assets/logo_c64.png assets/boxart_clean.png
+	mkdir -p build
 	$(PYTHON) -I tools/make_loading.py assets/boxart_clean.png build/loading.bin build/loading_pal.txt - 1,3,4
 
 build/title.bin build/title2.bin build/title_data.asm: tools/make_title.py tools/c64mem.py c64/src/graphics/charset.asm c64/src/graphics/sprites.asm c64/src/iridisalpha.asm
