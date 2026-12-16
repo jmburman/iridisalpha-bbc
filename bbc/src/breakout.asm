@@ -280,7 +280,7 @@ NROWS  = 8
 .t_c1 EQUS "Green   wide bat", 0
 .t_c2 EQUS "Red     thin bat", 0
 .t_c3 EQUS "Cyan    multi-ball", 0
-.t_c4 EQUS "Yellow  laser (RETURN)", 0
+.t_c4 EQUS "Yellow  laser (RET)", 0     \ 19 characters: MODE 2 has 20 columns
 .t_c5 EQUS "Magenta gate: exit", 0
 .t_c6 EQUS "Flash   extra life", 0
 .title

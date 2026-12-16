@@ -8,14 +8,16 @@ import sys
 RED, GREEN, YELLOW, BLUE, CYAN, WHITE = 129, 130, 131, 132, 134, 135
 
 PAGES = [
-    ('IRIDIS ALPHA', 'BBC Master 128 port, v0.9', [
+    ('IRIDIS ALPHA', 'BBC Master 128 port, v0.10', [
         (YELLOW, 'THE GAME'),
         (GREEN, 'Fly Gilby over the top planet and'),
         (GREEN, 'shoot the attack waves. Clear every'),
         (GREEN, 'wave to finish a level. The lower'),
-        (GREEN, 'planet sleeps until you finish level'),
-        (GREEN, '3 of planet 1. Then it wakes and'),
-        (GREEN, 'attacks from below as well.'),
+        (GREEN, 'planet wakes after level 3 of planet'),
+        (GREEN, '1. To switch Gilbies, shoot an alien'),
+        (GREEN, 'that leaves a spinning ring, let go'),
+        (GREEN, 'of RETURN and fly through the ring.'),
+        (GREEN, 'Switch often: the idle one decays.'),
         None,
         (GREEN, 'You start with three Gilbies. One is'),
         (GREEN, 'lost if the energy is DEPLETED or'),
@@ -54,16 +56,16 @@ PAGES = [
         (WHITE, 'W   warp to the next planet (same)'),
         (WHITE, 'B   play the bonus phase (same)'),
         (WHITE, 'K   play iBall Breakout (same)'),
+        (WHITE, 'G   finish the game: the new bonus'),
         (GREEN, 'A red L or P in the panel shows the'),
         (GREEN, 'cheats on. Press again to stop.'),
         (GREEN, 'Bonus: @ up, / down, Z left, X right,'),
         (GREEN, 'RETURN fires. Reach the finish for a'),
         (GREEN, 'bounty and a Gilby. ESCAPE gives up.'),
         (GREEN, 'Enhanced bonus is Breakout: Z X, RET.'),
-        None,
-        (YELLOW, 'VERSION 0.9'),
-        (GREEN, 'Five planets, hard mode (SPACE on the'),
-        (GREEN, 'title), high scores, bonus phase.'),
+        (YELLOW, 'VERSION 0.10'),
+        (GREEN, 'Faster loading, the end-of-game bonus,'),
+        (GREEN, 'bonus phase sound and glitch fixes.'),
     ]),
 ]
 
